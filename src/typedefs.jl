@@ -131,18 +131,16 @@ function delete_closest_segment(C::CubicBezierCurve, pos::PT) where PT
     num_segments == 1 && return C
 
     d_closest = Inf
-    d_sec_closest = Inf
     i_closest = -1
-    for i in 1:num_segments
+    
+    for i in 1:num_segments+1
         i1 = (i-1) * 3 + 1
-        i2 = i1 + 3 
-        CP1, CP2 = C.points[i1], C.points[i2]
-        d1 = norm(pos - CP1)
-        d2 = norm(pos - CP2)
-        d1c = min(d1, d2)
-        d2c = max(d1, d2)
-        if d1c < d_closest && d2c < d_sec_closest
-            d_closest,d_sec_closest = d1c, d2c
+        
+        CP1 = C.points[i1]
+        d = norm(pos - CP1)
+        
+        if d < d_closest
+            d_closest = d
             i_closest = i
         end
     end
@@ -150,19 +148,22 @@ function delete_closest_segment(C::CubicBezierCurve, pos::PT) where PT
     #3 cases
 
     if i_closest==1
+        # @info "case 1"
         new_pts = C.points[4:end]
         new_is_smooth = C.is_smooth[2:end]
         new_is_smooth[1] = false
         
-    elseif i_closest == num_segments
+    elseif i_closest == num_segments+1
+        # @info "case 2"
         new_pts = C.points[1:end-3]
         new_is_smooth = C.is_smooth[1:end-1]
         new_is_smooth[end] = false
     else # middle - delete the control point and its closest handle points
-        icp1 = (i_closest-1) * 3 + 1
-        icp2 = icp1 + 3
-        new_pts = vcat(C.points[1:icp1], C.points[icp2:end])
-        new_is_smooth = vcat(C.is_smooth[1:i_closest], C.is_smooth[i_closest+1:end])
+        # @info "case 3"
+        idx1 = (i_closest-1)*3 + 1 #id of closest cp
+        new_pts = vcat(C.points[1:idx1-2], C.points[idx1+2:end])
+          
+        new_is_smooth = vcat(C.is_smooth[1:i_closest-1], C.is_smooth[i_closest+1:end])
     end
     return CubicBezierCurve(new_pts, new_is_smooth)
 end
