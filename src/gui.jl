@@ -688,7 +688,7 @@ function main(;
 
     on(events(ax_img).keyboardbutton, priority = 10) do event
         event.action == Keyboard.press || return Consume(false)
-
+        is_mouseinside(ax_img.scene) || return Consume(false)
         if event.key == Keyboard.a # Add point
             # Check if we have a valid mouse position in data coordinates
             data_pos = try Makie.mouseposition(ax_img.scene) catch; return Consume(false) end
@@ -700,7 +700,7 @@ function main(;
 
         if event.key == Keyboard.d # delete closest main segment (removes 3 points from curve)
             data_pos = try Makie.mouseposition(ax_img.scene) catch; return Consume(false) end
-
+            
             CD = BigDataStore[:current_curve]
             CD[] = rem(CD[], data_pos)
             

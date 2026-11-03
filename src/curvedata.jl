@@ -39,15 +39,14 @@ function rem(CD::CurveData, pos)
     pts = CD.points
     ct = CD.curve_type
     if ct == :bezier
-        C = CubicBezierCurve(pts, CD.is_smooth)
-        cpid = find_closest_control_point_to_position(C, pos)
-        remove_control_point!(C, cpid)
+        
+        C = delete_closest_segment(CubicBezierCurve(pts, CD.is_smooth), pos) 
         return CurveData(
                 CD.name,
                 C.points,
                 CD.color,
                 ct,
-                CD.is_smooth
+                C.is_smooth
         )
     else
         min_pts = minimum_points(ct)

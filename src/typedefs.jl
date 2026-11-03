@@ -27,11 +27,28 @@ struct CubicBezierCurve{T<:Real}
     
     function CubicBezierCurve(pts::Vector, is_smooth::Vector{Bool})
         npts = length(pts)  
-        num_CP = length(is_smooth)
-        @assert npts>=4 && mod(npts-1, 3)==0
-        @assert num_CP >= 2 && num_CP == div(npts-1, 3) + 1
+        
+        num_segments = div(npts - 1, 3)
+        num_pts_to_keep = num_segments * 3 + 1 #drop the rest
+        @assert npts>=4 "A cubic Bezier curve needs at least 4 points, only $npts were given!"
+        
+        # @assert num_CP >= 2 && num_CP == div(npts-1, 3) + 1
+        num_CP = num_segments + 1
+        smoothness_flags = fill(false, num_CP)
+        if length(is_smooth) == num_CP
+            smoothness_flags[:] .= is_smooth
+        else
+            for i in eachindex(is_smooth)
+                smoothness_flags[i + 1] = is_smooth[i]
+            end
+        end
         T = eltype(first(pts))
-        return new{T}(pts, is_smooth)
+        if num_pts_to_keep == npts
+            new_pts = pts
+        else
+            new_pts = pts[1:num_pts_to_keep]
+        end
+        return new{T}(new_pts, is_smooth)
     end
 end
 
@@ -90,7 +107,7 @@ end
 
 
 function remove_control_point!(C::CubicBezierCurve, cpid::Integer)
-    length(C.points) <=4 && return nothing
+    length(C.points) <=4 && return nothing #don't delete if just 1 segment remains
     num_cp = number_of_segments(C) + 1
     ptid = 3*(cpid-1)+1 #id of CP in points vector
     id_start = cpid == 1 ? 1 : ptid-1
@@ -108,6 +125,47 @@ function is_control_point(id::Integer)
     return mod(id,3)==1
 end
 
+function delete_closest_segment(C::CubicBezierCurve, pos::PT) where PT
+
+    num_segments = number_of_segments(C)
+    num_segments == 1 && return C
+
+    d_closest = Inf
+    d_sec_closest = Inf
+    i_closest = -1
+    for i in 1:num_segments
+        i1 = (i-1) * 3 + 1
+        i2 = i1 + 3 
+        CP1, CP2 = C.points[i1], C.points[i2]
+        d1 = norm(pos - CP1)
+        d2 = norm(pos - CP2)
+        d1c = min(d1, d2)
+        d2c = max(d1, d2)
+        if d1c < d_closest && d2c < d_sec_closest
+            d_closest,d_sec_closest = d1c, d2c
+            i_closest = i
+        end
+    end
+    # @info "i_closest = $i_closest"
+    #3 cases
+
+    if i_closest==1
+        new_pts = C.points[4:end]
+        new_is_smooth = C.is_smooth[2:end]
+        new_is_smooth[1] = false
+        
+    elseif i_closest == num_segments
+        new_pts = C.points[1:end-3]
+        new_is_smooth = C.is_smooth[1:end-1]
+        new_is_smooth[end] = false
+    else # middle - delete the control point and its closest handle points
+        icp1 = (i_closest-1) * 3 + 1
+        icp2 = icp1 + 3
+        new_pts = vcat(C.points[1:icp1], C.points[icp2:end])
+        new_is_smooth = vcat(C.is_smooth[1:i_closest], C.is_smooth[i_closest+1:end])
+    end
+    return CubicBezierCurve(new_pts, new_is_smooth)
+end
 
 function get_attached_cp_and_handle(C::CubicBezierCurve, id::Integer)
     if is_control_point(id-1)
