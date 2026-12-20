@@ -92,6 +92,24 @@ end
 
 ITP = Union{DataInterpolations.AbstractInterpolation, NearestNeighborInterpolator}
 
+"""
+    InterpolationCurve{T<:Real, I<:ITP} <: AbstractCurve{T}
+
+Unified curve wrapper around `DataInterpolations.AbstractInterpolation` and
+`NearestNeighborInterpolator`, storing the control points, interpolation kind
+(`Symbol`), and the compiled interpolator instance.
+"""
+struct InterpolationCurve{T<:Real, I<:ITP} <: AbstractCurve{T}
+    points::Vector{SVector{2, T}}
+    kind::Symbol
+    itp::I
+
+    function InterpolationCurve(pts::Vector{SVector{2, T}}, kind::Symbol) where {T<:Real}
+        itp = make_new_interpolator(pts, kind)
+        return new{T, typeof(itp)}(pts, kind, itp)
+    end
+end
+
 
 
 function make_new_interpolator(pts::Vector{PT}, interpolatortype::Symbol) where PT

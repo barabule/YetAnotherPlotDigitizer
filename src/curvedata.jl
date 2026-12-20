@@ -1,283 +1,136 @@
-struct CurveData{T}
-    name::String
-    points::Vector{SVector{2,T}}
-    color::Color
-    curve_type::Symbol
-    is_smooth::Vector{Bool}
-end
+# Common interface for all curve types (<: AbstractCurve)
 
+"""
+    control_points(c::AbstractCurve)
 
-function add(CD::CurveData, pos)
-    pts = CD.points
-    ct = CD.curve_type
-    if ct == :bezier
-        C = CubicBezierCurve(pts, CD.is_smooth)
-        segment_id = find_closest_projected_segment(C, pos)
-        add_segment!(C, segment_id)
-        return CurveData(
-                    CD.name, 
-                    C.points, 
-                    CD.color, 
-                    ct, 
-                    C.is_smooth,
-        )
-    else
-        add_point!(pts, pos)
-        return CurveData(
-                    CD.name, 
-                    pts, 
-                    CD.color, 
-                    ct, 
-                    CD.is_smooth,
-        )
-    end
-    nothing
-end
+Return the control/interpolation points of `c`.
+"""
+control_points(c::AbstractCurve) = c.points
 
+"""
+    curve_type(c::AbstractCurve) -> Symbol
 
-function rem(CD::CurveData, pos)
-    pts = CD.points
-    ct = CD.curve_type
-    if ct == :bezier
-        
-        C = delete_closest_segment(CubicBezierCurve(pts, CD.is_smooth), pos) 
-        return CurveData(
-                CD.name,
-                C.points,
-                CD.color,
-                ct,
-                C.is_smooth
-        )
-    else
-        min_pts = minimum_points(ct)
-        remove_point!(pts, pos; min_pts)
-        return CurveData(
-                CD.name, 
-                pts, 
-                CD.color, 
-                ct, 
-                CD.is_smooth,
-        )
-    end
-    nothing
-end
+Return the symbol identifying the curve's type (e.g. `:bezier`, `:linear`, `:akima`).
+"""
+curve_type(::CubicBezierCurve) = :bezier
+curve_type(c::InterpolationCurve) = c.kind
 
+"""
+    smoothness_flags(c::AbstractCurve) -> Vector{Bool}
 
-function move(CD::CurveData, idx, pos)
-    pts = CD.points
-    ct = CD.curve_type
-    if ct == :bezier
-        C = CubicBezierCurve(pts, CD.is_smooth)
-        move!(C, idx, pos)
-        return CurveData(
-            CD.name,
-            C.points,
-            CD.color,
-            ct,
-            CD.is_smooth
-        )
-    else
-        move_itp!(pts, idx, pos)
-        return CurveData(
-            CD.name,
-            pts,
-            CD.color,
-            ct,
-            CD.is_smooth
-        )
-    end
-    nothing
-end
+Return per-control-point smoothness flags (only meaningful for `CubicBezierCurve`).
+"""
+smoothness_flags(c::CubicBezierCurve) = c.is_smooth
+smoothness_flags(::InterpolationCurve) = Bool[]
 
+"""
+    make_curve(pts::Vector{SVector{2, T}}, ct::Symbol; is_smooth = nothing) where {T<:Real}
 
-function update(CD::CurveData; 
-                name = nothing,
-                color = nothing,)
-
-
-    pts = CD.points
-    
-    is_smooth = CD.is_smooth
-
-    
-    name =isnothing(name) ? CD.name : name
-    @assert typeof(name) == typeof(CD.name)
-
-    color = isnothing(color) ? CD.color : color
-    @assert typeof(color) == typeof(CD.color)
-
-    return CurveData(
-        name,
-        pts,
-        color,
-        CD.curve_type,
-        is_smooth,
-    )
-end
-
-
-function change_curve_type(CD::CurveData, ct::Symbol)
+Construct a `CubicBezierCurve` or `InterpolationCurve` from `pts` and curve type `ct`.
+"""
+function make_curve(pts::Vector{SVector{2, T}}, ct::Symbol; is_smooth = nothing) where {T<:Real}
     @assert in(ct, InterpolationTypeList) "$ct not found in curve type list"
-
-    ct_prev = CD.curve_type
-
-    ct == ct_prev && return CD #no effect
-
-    pts = CD.points
-    N = length(pts)
-    
-    if !has_valid_number_of_points(N, ct)#check if valid amound of points for the new ct
-        reset_curve!(pts, ct)
-    end
-    
     if ct == :bezier
-        is_smooth = fill(false, div(length(pts)-1, 3) + 1)
-        # @info "N", length(pts)
-        # @info "is_smooth", is_smooth
-    else
-        make_valid!(pts, ct) #special for monotonic
-        is_smooth = CD.is_smooth
-    end
-
-    return CurveData(
-        CD.name,
-        pts,
-        CD.color,
-        ct,
-        is_smooth
-    )
-end
-
-
-"""
-    eval_curve(CD::CurveData; samples = 1000)
-
-Evaluates CD in samples points uniformly in parameter space.
-"""
-function eval_curve(CD::CurveData; samples = 1000)# for plotting
-
-    pts = CD.points
-    ct = CD.curve_type
-
-    if ct == :bezier
-        nseg = number_of_cubic_segments(pts)
-        # @info "nseg", nseg
-        N_segments = round(Int, samples / nseg)
-        return piecewise_cubic_bezier(pts; N_segments)
-    else
-        itp = make_new_interpolator(pts, ct)
-        return eval_pts(itp; samples)
-    end
-    nothing
-end
-
-
-"""
-    sample_curve(CD::CurveData; 
-                    samples = 1000, 
-                    arclen = false, 
-                    lut_samples = 100)
-
-Samples points from curve CD.
-arclen - bool indicating if arclen sampling should be used (samples are approximately uniform along the curve arclenth)
-If arclen is false - the samples are uniform in the 1st coordinate.
-"""
-function sample_curve(CD::CurveData; 
-                    samples = 1000, 
-                    arclen = false, 
-                    lut_samples = 100) #for exporting
-
-    pts = CD.points
-    ct = CD.curve_type
-
-    if ct == :bezier
-        if arclen
-            return sample_cubic_bezier_curve(pts; samples, lut_samples)
-        else
-            return sample_cubic_bezier_curve_horizontally(pts; samples, lut_samples)
+        if isnothing(is_smooth) || length(is_smooth) != div(length(pts) - 1, 3) + 1
+            return CubicBezierCurve(pts)
         end
+        return CubicBezierCurve(pts, is_smooth)
     end
-    #not bezier
-    interpolator = make_new_interpolator(pts, ct)
-    if arclen
-        return eval_pts_arclen(interpolator;  samples)
-    else
-        return eval_pts(interpolator; samples)
-    end
-    nothing
+    return InterpolationCurve(pts, ct)
 end
 
+# --- Mutation / editing operations returning a curve ---
 
-function toggle_sharp(CD::CurveData, pos)
-    ct = CD.curve_type
-    ct == :bezier || return CD
+function add_point(c::CubicBezierCurve, pos)
+    C = CubicBezierCurve(copy(c.points), copy(c.is_smooth))
+    segment_id = find_closest_projected_segment(C, pos)
+    add_segment!(C, segment_id)
+    return C
+end
 
-    pts = CD.points
-    C = CubicBezierCurve(pts, CD.is_smooth)
+function add_point(c::InterpolationCurve, pos)
+    pts = copy(c.points)
+    add_point!(pts, pos)
+    return InterpolationCurve(pts, c.kind)
+end
+
+function remove_point(c::CubicBezierCurve, pos)
+    return delete_closest_segment(c, pos)
+end
+
+function remove_point(c::InterpolationCurve, pos)
+    pts = copy(c.points)
+    remove_point!(pts, pos; min_pts = minimum_points(c.kind))
+    return InterpolationCurve(pts, c.kind)
+end
+
+function move_point(c::CubicBezierCurve, idx, pos)
+    C = CubicBezierCurve(copy(c.points), copy(c.is_smooth))
+    move!(C, idx, pos)
+    return C
+end
+
+function move_point(c::InterpolationCurve, idx, pos)
+    pts = copy(c.points)
+    move_itp!(pts, idx, pos)
+    return InterpolationCurve(pts, c.kind)
+end
+
+function toggle_sharp(c::CubicBezierCurve, pos)
+    C = CubicBezierCurve(copy(c.points), copy(c.is_smooth))
     cp_id = find_closest_control_point_to_position(C, pos)
     toggle_smoothness(C, cp_id)
+    return C
+end
 
-    return CurveData(
-        CD.name,
-        C.points,
-        CD.color,
-        ct,
-        C.is_smooth
-    )
+toggle_sharp(c::InterpolationCurve, pos) = c
+
+# --- Evaluation & sampling ---
+
+"""
+    eval_curve(c::AbstractCurve; samples = 1000)
+
+Evaluate `c` at `samples` points uniformly in parameter space (for rendering).
+"""
+function eval_curve(c::CubicBezierCurve; samples = 1000)
+    nseg = number_of_cubic_segments(c.points)
+    N_segments = round(Int, samples / nseg)
+    return piecewise_cubic_bezier(c.points; N_segments)
+end
+
+function eval_curve(c::InterpolationCurve; samples = 1000)
+    return eval_pts(c.itp; samples)
 end
 
 """
-    CurveData(bbox::Tuple{T, T, T, T}, name, color;
-                    itp = :bezier::Symbol) where T<:Real
+    sample_curve(c::AbstractCurve; samples = 1000, arclen = false, lut_samples = 100)
 
-Construct a default curve from a bounding box.
-bbox should be a tuple with (xmin, xmax, ymin, ymax) values.
-Makes a new curve of interpolation type given by Symbol itp with minimum amount of points.
-4 for Bezier, 2 for Linear etc...
+Sample `samples` points from `c` (for exporting).
+If `arclen` is `true`, samples are approximately uniform along the curve arclength;
+otherwise samples are uniform in the first coordinate.
 """
-function CurveData(bbox::Tuple{T, T, T, T}, name, color;
-                    itp = :bezier::Symbol) where T<:Real
-
-    @assert in(itp, InterpolationTypeList)
-
-    N = minimum_points(itp)
-    x1, x2, y1, y2 = bbox
-    #generate points in a line from P1 to PN
-    P1 = SVector{2}(0.8 * x1 + 0.2 * x2, 0.8 * y1 + 0.2 * y2)
-    PN = SVector{2}(0.2 * x1 + 0.8 * x2, 0.2 * y1 + 0.8 * y2)
-
-    pts = [P1]
-    m = N - 2
-    if m>0
-        for i in 1:m
-            t = (i)/(N-1)
-            push!(pts, P1 * (1-t) + PN * t)
-        end
+function sample_curve(c::CubicBezierCurve; samples = 1000, arclen = false, lut_samples = 100)
+    if arclen
+        return sample_cubic_bezier_curve(c.points; samples, lut_samples)
+    else
+        return sample_cubic_bezier_curve_horizontally(c.points; samples, lut_samples)
     end
-    push!(pts, PN)
-    
-    is_smooth = [false, false]
-
-    return CurveData(
-        name,
-        pts,
-        color,
-        itp,
-        is_smooth
-    )
 end
 
-function find_closest_point_to_position(CD::CurveData, pos; thresh = nothing::Union{Nothing, Real})
+function sample_curve(c::InterpolationCurve; samples = 1000, arclen = false, lut_samples = 100)
+    if arclen
+        return eval_pts_arclen(c.itp; samples, LUT_size = lut_samples)
+    else
+        return eval_pts(c.itp; samples)
+    end
+end
 
-    pts = CD.points
-
+function find_closest_point_to_position(c::AbstractCurve, pos; thresh::Union{Nothing, Real} = nothing)
+    pts = control_points(c)
     idx = -1
     dmin = Inf
-
     for i in eachindex(pts)
-        pt = pts[i]
-        # dist = max(abs.(pt - pos)...)
-        dist = norm(pt - pos)
+        dist = norm(pts[i] - pos)
         if dist < dmin
             idx = i
             dmin = dist
@@ -287,4 +140,96 @@ function find_closest_point_to_position(CD::CurveData, pos; thresh = nothing::Un
         return -1
     end
     return idx
+end
+
+function change_curve_type(c::AbstractCurve, ct::Symbol)
+    @assert in(ct, InterpolationTypeList) "$ct not found in curve type list"
+    ct == curve_type(c) && return c
+
+    pts = copy(control_points(c))
+    if !has_valid_number_of_points(length(pts), ct)
+        reset_curve!(pts, ct)
+    end
+
+    if ct == :bezier
+        is_smooth = fill(false, div(length(pts) - 1, 3) + 1)
+        return CubicBezierCurve(pts, is_smooth)
+    else
+        make_valid!(pts, ct)
+        return InterpolationCurve(pts, ct)
+    end
+end
+
+# --- CurveData: named & colored wrapper around an AbstractCurve ---
+
+struct CurveData{T<:Real, C<:AbstractCurve{T}}
+    name::String
+    color::Color
+    curve::C
+end
+
+function CurveData(name::String, pts::Vector{SVector{2, T}}, color::Color, ct::Symbol, is_smooth::Vector{Bool}) where {T<:Real}
+    curve = make_curve(pts, ct; is_smooth)
+    return CurveData{T, typeof(curve)}(name, color, curve)
+end
+
+function Base.getproperty(CD::CurveData, s::Symbol)
+    if s === :points
+        return control_points(getfield(CD, :curve))
+    elseif s === :curve_type
+        return curve_type(getfield(CD, :curve))
+    elseif s === :is_smooth
+        return smoothness_flags(getfield(CD, :curve))
+    end
+    return getfield(CD, s)
+end
+
+add(CD::CurveData, pos) = CurveData(CD.name, CD.color, add_point(CD.curve, pos))
+rem(CD::CurveData, pos) = CurveData(CD.name, CD.color, remove_point(CD.curve, pos))
+move(CD::CurveData, idx, pos) = CurveData(CD.name, CD.color, move_point(CD.curve, idx, pos))
+toggle_sharp(CD::CurveData, pos) = CurveData(CD.name, CD.color, toggle_sharp(CD.curve, pos))
+change_curve_type(CD::CurveData, ct::Symbol) = CurveData(CD.name, CD.color, change_curve_type(CD.curve, ct))
+
+eval_curve(CD::CurveData; samples = 1000) = eval_curve(CD.curve; samples)
+sample_curve(CD::CurveData; samples = 1000, arclen = false, lut_samples = 100) =
+    sample_curve(CD.curve; samples, arclen, lut_samples)
+find_closest_point_to_position(CD::CurveData, pos; thresh::Union{Nothing, Real} = nothing) =
+    find_closest_point_to_position(CD.curve, pos; thresh)
+
+function update(CD::CurveData; name = nothing, color = nothing)
+    new_name = isnothing(name) ? CD.name : name
+    @assert typeof(new_name) == typeof(CD.name)
+
+    new_color = isnothing(color) ? CD.color : color
+    @assert typeof(new_color) == typeof(CD.color)
+
+    return CurveData(new_name, new_color, CD.curve)
+end
+
+"""
+    CurveData(bbox::Tuple{T, T, T, T}, name, color; itp = :bezier) where T<:Real
+
+Construct a default curve from a bounding box `(xmin, xmax, ymin, ymax)` with the
+minimum number of points required for `itp`.
+"""
+function CurveData(bbox::Tuple{T, T, T, T}, name, color; itp::Symbol = :bezier) where {T<:Real}
+    @assert in(itp, InterpolationTypeList)
+
+    N = minimum_points(itp)
+    x1, x2, y1, y2 = bbox
+    P1 = SVector{2}(0.8 * x1 + 0.2 * x2, 0.8 * y1 + 0.2 * y2)
+    PN = SVector{2}(0.2 * x1 + 0.8 * x2, 0.2 * y1 + 0.8 * y2)
+
+    pts = [P1]
+    m = N - 2
+    if m > 0
+        for i in 1:m
+            t = i / (N - 1)
+            push!(pts, P1 * (1 - t) + PN * t)
+        end
+    end
+    push!(pts, PN)
+
+    curve = make_curve(pts, itp)
+    return CurveData(name, color, curve)
 end

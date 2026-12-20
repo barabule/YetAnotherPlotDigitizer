@@ -1,0 +1,137 @@
+# GUI-agnostic coordinate transforms, export, and application state
+
+function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
+                    N = 100,
+                    format = :csv,
+                    export_folder::Union{Nothing, String} = nothing,
+                    sample_horizontal = false)
+
+    if format == :csv
+        ext, delim = ".csv", ','
+    elseif format == :tab
+        ext, delim = ".txt", '\t'
+    elseif format == :space
+        ext, delim = ".txt", ' '
+    elseif format == :semicolon
+        ext, delim = ".txt", ';'
+    else
+        error("Unsupported export format: $format")
+    end
+
+    X1, X2, Y1, Y2 = scale_rect
+    source = (X1[1], X2[1], Y1[2], Y2[2])
+
+    for CD in ALL_CURVES
+        fn = isnothing(export_folder) ? CD.name * ext : joinpath(export_folder, CD.name * ext)
+        data = sample_curve(CD; samples = N, arclen = !sample_horizontal)
+        tdata = transform_pts(data, source, plot_range, scale_type)
+        writedlm(fn, tdata, delim)
+        @info "Exported" fn
+    end
+
+    return nothing
+end
+
+function transform_pts(PTS::Vector{PT}, source, target, scale_type) where PT
+    out = zeros(eltype(source[1]), length(PTS), 2)
+    for i in 1:2
+        SP1, SP2 = source[2i - 1], source[2i]
+        TP1, TP2 = target[2i - 1], target[2i]
+        out[:, i] .= transform([p[i] for p in PTS], (SP1, SP2), (TP1, TP2), ScaleType(scale_type[i]))
+    end
+    return out
+end
+
+function transform(coords::Vector{T}, source::Tuple{T1, T1}, target::Tuple{T2, T2}, ::LinearScaleType) where {T, T1, T2}
+    X1, X2 = source
+    x1, x2 = target
+    s = (x2 - x1) / (X2 - X1)
+    return @. (coords - X1) * s + x1
+end
+
+function transform(coords::Vector{T}, source::Tuple{T1, T1}, target::Tuple{T2, T2}, ::LogScaleType) where {T, T1, T2}
+    X1, X2 = source
+    x1, x2 = target
+    @assert x1 > 0 && x2 > 0 "Both target coordinates must be positive for logarithmic scaling!"
+    lx1, lx2 = log(x1), log(x2)
+    s = (lx2 - lx1) / (X2 - X1)
+    return @. exp((coords - X1) * s + lx1)
+end
+
+function default_scale_markers(imsize)
+    w, h = Float32(imsize[1]), Float32(imsize[2])
+    return SVector{2, Float32}[
+        SVector{2, Float32}(0.1f0 * w, 0.1f0 * h),
+        SVector{2, Float32}(0.9f0 * w, 0.1f0 * h),
+        SVector{2, Float32}(0.5f0 * w, 0.1f0 * h),
+        SVector{2, Float32}(0.5f0 * w, 0.9f0 * h),
+    ]
+end
+
+function reset_marker_positions!(imsize, markers)
+    markers[] = default_scale_markers(imsize)
+    return nothing
+end
+
+function get_initial_curve_pts(PTS)
+    X1, X2, Y1, Y2 = PTS
+    R1 = SVector{2, Float32}(X1[1], Y1[2])
+    R2 = SVector{2, Float32}(X2[1], Y2[2])
+    return SVector{2, Float32}[
+        0.8f0 * R1 + 0.2f0 * R2,
+        0.6f0 * R1 + 0.4f0 * R2,
+        0.4f0 * R1 + 0.6f0 * R2,
+        0.2f0 * R1 + 0.8f0 * R2,
+    ]
+end
+
+is_bezier(s::Symbol) = (s == :bezier)
+
+"""
+    AppState
+
+GUI-agnostic application state holding image, scale calibration, curves,
+export settings, and viewport state.
+"""
+mutable struct AppState
+    cmap::Vector{RGB{Float64}}
+    ref_img::Any
+    scale_rect::Vector{SVector{2, Float32}}
+    scale_type::Vector{Symbol}
+    plot_range::Vector{Float64}
+    freeze_scale::Bool
+    all_curves::Vector{CurveData}
+    edited_curve_id::Int
+    num_export::Int
+    export_format::Symbol
+    export_horizontal::Bool
+    export_folder::Union{Nothing, String}
+    status_text::String
+    cam_offset::SVector{2, Float64}
+    cam_zoom::Float64
+end
+
+function AppState(ref_img; num_colors::Int = 32, num_export::Int = 100)
+    cmap = RGB{Float64}.(distinguishable_colors(num_colors, rand(RGB)))
+    scale_rect = default_scale_markers(size(ref_img))
+    X1, X2, Y1, Y2 = scale_rect
+    bbox = (X1[1], X2[1], Y1[2], Y2[2])
+    cd_init = CurveData(bbox, "Curve 1", first(cmap))
+    return AppState(
+        cmap,
+        ref_img,
+        scale_rect,
+        [:linear, :linear],
+        [0.0, 1.0, 0.0, 1.0],
+        false,
+        CurveData[cd_init],
+        1,
+        num_export,
+        :csv,
+        false,
+        nothing,
+        "Status",
+        SVector{2, Float64}(0.0, 0.0),
+        1.0,
+    )
+end

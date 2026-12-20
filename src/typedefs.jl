@@ -21,7 +21,9 @@ function ScaleType(s::Symbol)
 end
 
 
-struct CubicBezierCurve{T<:Real} 
+abstract type AbstractCurve{T<:Real} end
+
+struct CubicBezierCurve{T<:Real} <: AbstractCurve{T} 
     points::Vector{SVector{2, T}} #ordering: CP handle handle CP handle handle etc
     is_smooth::Vector{Bool}
     

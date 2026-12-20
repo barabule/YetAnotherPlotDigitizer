@@ -118,8 +118,8 @@ function main(;
     end
     CDinit = CurveData(BBOX[], "Curve 1", first(cmap))
 
-    BigDataStore[:current_curve] = Observable(CDinit)
-    BigDataStore[:ALL_CURVES] = [CDinit]
+    BigDataStore[:current_curve] = Observable{CurveData}(CDinit)
+    BigDataStore[:ALL_CURVES] = CurveData[CDinit]
 
 
     # Variables to store the state during a drag operation
@@ -888,116 +888,6 @@ function switch_other_curves_plot!(ax, all_curves, id, plot_handles; N = 1000)
 end
 
 
-function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type; 
-                    N = 100, 
-                    format = :csv, 
-                    export_folder = nothing::Union{Nothing, String},
-                    sample_horizontal = false)
-
-
-    if format==:csv
-        ext, delim = ".csv", ','
-    elseif format == :tab
-        ext, delim = ".txt", '\t'
-    elseif format == :space
-        ext, delim = ".txt", ' '
-    elseif format == :semicolon
-        ext ,delim = ".txt", ';'
-    end
-
-    for CD in ALL_CURVES
-        if isnothing(export_folder)
-            fn = CD.name * ext
-        else
-            fn = joinpath(export_folder, CD.name * ext)
-        end
-
-        data = sample_curve(CD; samples = N, arclen = !sample_horizontal)
-        
-        #needs to be transformed
-        X1, X2, Y1, Y2 = scale_rect
-        tdata = transform_pts(data, (X1[1], X2[1], Y1[2], Y2[2]), plot_range, scale_type)
-        writedlm(fn, tdata, delim)
-        @info "Exported", fn
-    end
-    
-    return nothing
-end
-
-
-
-
-function transform_pts(PTS::Vector{PT}, source, target, scale_type) where PT
-    #simplest case where we ignore rotation and log space
-    T = eltype(first(PTS))
-    X1, X2, Y1, Y2 = source #scalars - plot coords
-    x1, x2, y1, y2 = target #scalars - target coords
-
-    out = zeros(eltype(X1), length(PTS), 2)
-    for i in 1:2
-        SP1, SP2 = source[2i-1], source[2i]
-        TP1, TP2 = target[2i-1], target[2i]
-        out[:,i] .= transform([p[i] for p in PTS],(SP1, SP2), (TP1, TP2), ScaleType(scale_type[i]))
-        # if scale_type[i] == :linear
-        #     out[:, i] .= transform_linear([p[i] for p in PTS],(SP1, SP2), (TP1, TP2))
-        # else #log
-        #     out[:, i] .= transform_log([p[i] for p in PTS], (SP1, SP2), (TP1, TP2))
-        # end
-    end
-    return out
-end
-
-function transform(coords::Vector{T}, source::Tuple{T1, T1}, target::Tuple{T2, T2}, ::LinearScaleType) where {T, T1, T2}
-    X1, X2 = source
-    x1, x2 = target
-
-    s = (x2 - x1) / (X2 - X1)
-    TRN = -X1
-    trn = x1
-    return @. (coords + TRN) * s + trn
-end
-
-
-function transform(coords::Vector{T}, source::Tuple{T1, T1}, target::Tuple{T2, T2}, ::LogScaleType) where {T, T1, T2}
-    X1, X2 = source
-    x1, x2 = target
-    @assert x1 > 0 && x2 > 0 "Both target coordinates must be positive for logarithmic scaling!"
-    x1, x2 = log(x1), log(x2)
-
-    s = (x2 - x1) / (X2 - X1)
-    TRN = -X1
-    trn = x1
-    return @. exp((coords + TRN) * s + trn)
-
-end
-
-function get_initial_curve_pts(PTS)
-    X1, X2, Y1, Y2 = PTS
-    R1 = Point2f(X1[1], Y1[2])
-    R2 = Point2d(X2[1], Y2[2])
-    C1 = 0.8 * R1 + 0.2 * R2
-    C2 = 0.6 * R1 + 0.4 * R2
-    C3 = 0.4 * R1 + 0.6 * R2
-    C4 = 0.2 * R1 + 0.8 * R2
-
-    return [C1, C2, C3, C4]
-
-end
-
-function reset_marker_positions!(imsize, markers)
-    
-
-    sz = imsize
-    X1 = Point2f(0.1 * sz[1], 0.1 * sz[2])
-    X2 = Point2f(0.9 * sz[1], 0.1 * sz[2])
-    Y1 = Point2f(0.5 * sz[1], 0.1 * sz[2])
-    Y2 = Point2f(0.5 * sz[1], 0.9 * sz[2])
-    markers[] = [X1, X2, Y1, Y2]
-    
-    return nothing
-
-end
-
 function initial_curve(D::Dict{Symbol, Any}; reset = false)
     
     points = get_initial_curve_pts(D[:scale_rect][])
@@ -1025,8 +915,4 @@ function initial_curve(D::Dict{Symbol, Any}; reset = false)
         update_current_curve_controls!(D)
     end
     return ntinit
-end
-
-function is_bezier(s::Symbol)
-    return s == :bezier
 end
