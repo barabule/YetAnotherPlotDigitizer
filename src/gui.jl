@@ -22,8 +22,8 @@ mutable struct GuiRuntime
     name_buf::Vector{UInt8}
     last_curve_id::Int
     export_num_ref::Ref{Cint}
-    scale_refs::Vector{Ref{Cdouble}}
-    sync_refs::Vector{Ref{Cdouble}}
+    scale_bufs::Vector{Vector{UInt8}}
+    sync_bufs::Vector{Vector{UInt8}}
     color_buf::Vector{Cfloat}
     width_ref::Ref{Cfloat}
 end
@@ -35,6 +35,11 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
     c = RGB{Float32}(cd.color)
     sx1 = img_x_to_out_x(state.sync_x_img[1], state.scale_rect, state.plot_range, state.scale_type[1])
     sx2 = img_x_to_out_x(state.sync_x_img[2], state.scale_rect, state.plot_range, state.scale_type[1])
+    scale_bufs = [_sync_name_buf!(zeros(UInt8, 64), string(v)) for v in state.plot_range]
+    sync_bufs = [
+        _sync_name_buf!(zeros(UInt8, 64), string(round(sx1; sigdigits = 8))),
+        _sync_name_buf!(zeros(UInt8, 64), string(round(sx2; sigdigits = 8))),
+    ]
     return GuiRuntime(
         nothing,
         size(state.ref_img, 2),
@@ -53,8 +58,8 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         name_buf,
         state.edited_curve_id,
         Ref{Cint}(state.num_export),
-        [Ref{Cdouble}(v) for v in state.plot_range],
-        [Ref{Cdouble}(sx1), Ref{Cdouble}(sx2)],
+        scale_bufs,
+        sync_bufs,
         Cfloat[c.r, c.g, c.b],
         Ref{Cfloat}(cd.width),
     )
@@ -62,8 +67,10 @@ end
 
 function _sync_export_ui!(state::AppState, rt::GuiRuntime)
     lo, hi = clamp_sync_bounds!(state)
-    rt.sync_refs[1][] = img_x_to_out_x(state.sync_x_img[1], state.scale_rect, state.plot_range, state.scale_type[1])
-    rt.sync_refs[2][] = img_x_to_out_x(state.sync_x_img[2], state.scale_rect, state.plot_range, state.scale_type[1])
+    v1 = img_x_to_out_x(state.sync_x_img[1], state.scale_rect, state.plot_range, state.scale_type[1])
+    v2 = img_x_to_out_x(state.sync_x_img[2], state.scale_rect, state.plot_range, state.scale_type[1])
+    _sync_name_buf!(rt.sync_bufs[1], string(round(v1; sigdigits = 8)))
+    _sync_name_buf!(rt.sync_bufs[2], string(round(v2; sigdigits = 8)))
     return (lo, hi)
 end
 
@@ -591,10 +598,17 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     scale_labels = ("X1", "X2", "Y1", "Y2")
     for i in 1:4
         CImGui.PushItemWidth(110.0f0)
-        if CImGui.InputDouble(scale_labels[i], rt.scale_refs[i], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
-            state.plot_range[i] = Float64(rt.scale_refs[i][])
-            state.sync_export && _sync_export_ui!(state, rt)
-            state.status_text = "$(scale_labels[i]) set to $(state.plot_range[i])"
+        if CImGui.InputText(scale_labels[i], pointer(rt.scale_bufs[i]), length(rt.scale_bufs[i]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            parsed = tryparse(Float64, strip(_read_name_buf(rt.scale_bufs[i])))
+            if !isnothing(parsed) && isfinite(parsed)
+                state.plot_range[i] = parsed
+                _sync_name_buf!(rt.scale_bufs[i], string(parsed))
+                state.sync_export && _sync_export_ui!(state, rt)
+                state.status_text = "$(scale_labels[i]) set to $(state.plot_range[i])"
+            else
+                _sync_name_buf!(rt.scale_bufs[i], string(state.plot_range[i]))
+                state.status_text = "Invalid number for $(scale_labels[i])"
+            end
         end
         CImGui.PopItemWidth()
         CImGui.SameLine()
@@ -800,17 +814,23 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
         CImGui.Spacing()
         lo, hi = overlap_x_bounds(state.all_curves)
         CImGui.PushItemWidth(100.0f0)
-        if CImGui.InputDouble("xmin", rt.sync_refs[1], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
-            x_img = out_x_to_img_x(rt.sync_refs[1][], state.scale_rect, state.plot_range, state.scale_type[1])
-            state.sync_x_img[1] = clamp(x_img, lo, state.sync_x_img[2])
+        if CImGui.InputText("xmin", pointer(rt.sync_bufs[1]), length(rt.sync_bufs[1]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            parsed = tryparse(Float64, strip(_read_name_buf(rt.sync_bufs[1])))
+            if !isnothing(parsed) && isfinite(parsed)
+                x_img = out_x_to_img_x(parsed, state.scale_rect, state.plot_range, state.scale_type[1])
+                state.sync_x_img[1] = clamp(x_img, lo, state.sync_x_img[2])
+            end
             _sync_export_ui!(state, rt)
         end
         CImGui.PopItemWidth()
         CImGui.SameLine()
         CImGui.PushItemWidth(100.0f0)
-        if CImGui.InputDouble("xmax", rt.sync_refs[2], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
-            x_img = out_x_to_img_x(rt.sync_refs[2][], state.scale_rect, state.plot_range, state.scale_type[1])
-            state.sync_x_img[2] = clamp(x_img, state.sync_x_img[1], hi)
+        if CImGui.InputText("xmax", pointer(rt.sync_bufs[2]), length(rt.sync_bufs[2]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            parsed = tryparse(Float64, strip(_read_name_buf(rt.sync_bufs[2])))
+            if !isnothing(parsed) && isfinite(parsed)
+                x_img = out_x_to_img_x(parsed, state.scale_rect, state.plot_range, state.scale_type[1])
+                state.sync_x_img[2] = clamp(x_img, state.sync_x_img[1], hi)
+            end
             _sync_export_ui!(state, rt)
         end
         CImGui.PopItemWidth()
