@@ -88,6 +88,39 @@ end
 is_bezier(s::Symbol) = (s == :bezier)
 
 """
+    detect_dominant_bg(img) -> RGB{Float32}
+
+Estimate the dominant background color of `img` using a strided 5-bit/channel RGB histogram.
+"""
+function detect_dominant_bg(img)
+    h, w = size(img, 1), size(img, 2)
+    (h == 0 || w == 0) && return RGB{Float32}(0.12f0, 0.12f0, 0.14f0)
+    sy = max(1, div(h, 128))
+    sx = max(1, div(w, 128))
+    counts = zeros(Int, 32768)
+    best_bin = 1
+    best_count = 0
+    @inbounds for y in 1:sy:h, x in 1:sx:w
+        c = RGB{Float32}(img[y, x])
+        r5 = clamp(round(Int, c.r * 31.0f0), 0, 31)
+        g5 = clamp(round(Int, c.g * 31.0f0), 0, 31)
+        b5 = clamp(round(Int, c.b * 31.0f0), 0, 31)
+        bin = (r5 << 10) | (g5 << 5) | b5 + 1
+        cnt = counts[bin] + 1
+        counts[bin] = cnt
+        if cnt > best_count
+            best_count = cnt
+            best_bin = bin
+        end
+    end
+    idx = best_bin - 1
+    r = ((idx >> 10) & 0x1f) / 31.0f0
+    g = ((idx >> 5) & 0x1f) / 31.0f0
+    b = (idx & 0x1f) / 31.0f0
+    return RGB{Float32}(r, g, b)
+end
+
+"""
     AppState
 
 GUI-agnostic application state holding image, scale calibration, curves,
@@ -96,6 +129,8 @@ export settings, and viewport state.
 mutable struct AppState
     cmap::Vector{RGB{Float64}}
     ref_img::Any
+    bg_color::RGB{Float32}
+    invert_bg::Bool
     scale_rect::Vector{SVector{2, Float32}}
     scale_type::Vector{Symbol}
     plot_range::Vector{Float64}
@@ -111,8 +146,14 @@ mutable struct AppState
     cam_zoom::Float64
 end
 
+function effective_bg_color(state::AppState)
+    c = state.bg_color
+    return state.invert_bg ? RGB{Float32}(1.0f0 - c.r, 1.0f0 - c.g, 1.0f0 - c.b) : c
+end
+
 function AppState(ref_img; num_colors::Int = 32, num_export::Int = 100)
     cmap = RGB{Float64}.(distinguishable_colors(num_colors, rand(RGB)))
+    bg_color = detect_dominant_bg(ref_img)
     scale_rect = default_scale_markers((size(ref_img, 2), size(ref_img, 1)))
     X1, X2, Y1, Y2 = scale_rect
     bbox = (X1[1], X2[1], Y1[2], Y2[2])
@@ -120,6 +161,8 @@ function AppState(ref_img; num_colors::Int = 32, num_export::Int = 100)
     return AppState(
         cmap,
         ref_img,
+        bg_color,
+        false,
         scale_rect,
         [:linear, :linear],
         [0.0, 1.0, 0.0, 1.0],

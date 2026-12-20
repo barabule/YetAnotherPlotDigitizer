@@ -67,21 +67,24 @@ function col_u32(c::Color, alpha::Float32 = 1.0f0)
     return CImGui.ColorConvertFloat4ToU32(CImGui.ImVec4(rgb.r, rgb.g, rgb.b, alpha))
 end
 
-function to_rgba_bytes(img)
+function to_rgba_bytes(img; invert::Bool = false)
     h, w = size(img, 1), size(img, 2)
     out = Array{UInt8, 3}(undef, 4, w, h)
     @inbounds for y in 1:h, x in 1:w
         px = RGBA{Float32}(img[y, x])
-        out[1, x, y] = round(UInt8, clamp(px.r, 0.0f0, 1.0f0) * 255.0f0)
-        out[2, x, y] = round(UInt8, clamp(px.g, 0.0f0, 1.0f0) * 255.0f0)
-        out[3, x, y] = round(UInt8, clamp(px.b, 0.0f0, 1.0f0) * 255.0f0)
+        r = round(UInt8, clamp(px.r, 0.0f0, 1.0f0) * 255.0f0)
+        g = round(UInt8, clamp(px.g, 0.0f0, 1.0f0) * 255.0f0)
+        b = round(UInt8, clamp(px.b, 0.0f0, 1.0f0) * 255.0f0)
+        out[1, x, y] = invert ? UInt8(255) - r : r
+        out[2, x, y] = invert ? UInt8(255) - g : g
+        out[3, x, y] = invert ? UInt8(255) - b : b
         out[4, x, y] = round(UInt8, clamp(px.alpha, 0.0f0, 1.0f0) * 255.0f0)
     end
     return out, w, h
 end
 
-function upload_image_texture!(rt::GuiRuntime, img)
-    rgba, w, h = to_rgba_bytes(img)
+function upload_image_texture!(rt::GuiRuntime, img; invert::Bool = false, reset_fit::Bool = true)
+    rgba, w, h = to_rgba_bytes(img; invert)
     if !isnothing(rt.tex_ref)
         CImGui.destroy_image_texture(rt.tex_ref)
     end
@@ -90,7 +93,16 @@ function upload_image_texture!(rt::GuiRuntime, img)
     rt.tex_ref = tex
     rt.img_w = w
     rt.img_h = h
-    rt.needs_fit = true
+    if reset_fit
+        rt.needs_fit = true
+    end
+    return nothing
+end
+
+function toggle_invert_bg!(state::AppState, rt::GuiRuntime)
+    state.invert_bg = !state.invert_bg
+    upload_image_texture!(rt, state.ref_img; invert = state.invert_bg, reset_fit = false)
+    state.status_text = state.invert_bg ? "Background inverted" : "Background normal"
     return nothing
 end
 
@@ -102,7 +114,9 @@ function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
     try
         img = load(path)
         state.ref_img = img
-        upload_image_texture!(rt, img)
+        state.bg_color = detect_dominant_bg(img)
+        state.invert_bg = false
+        upload_image_texture!(rt, img; invert = false, reset_fit = true)
         state.scale_rect = default_scale_markers((rt.img_w, rt.img_h))
         X1, X2, Y1, Y2 = state.scale_rect
         bbox = (X1[1], X2[1], Y1[2], Y2[2])
@@ -361,6 +375,8 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
                 state.all_curves[state.edited_curve_id] = rem(cd, img_pos)
             elseif CImGui.IsKeyPressed(CImGui.ImGuiKey_S, false)
                 state.all_curves[state.edited_curve_id] = toggle_sharp(cd, img_pos)
+            elseif CImGui.IsKeyPressed(CImGui.ImGuiKey_B, false)
+                toggle_invert_bg!(state, rt)
             end
         end
     end
@@ -421,6 +437,11 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
         state.scale_type[2] = logy_ref[] ? :log : :linear
     end
 
+    inv_ref = Ref(state.invert_bg)
+    if CImGui.Checkbox("Invert image (b)", inv_ref)
+        toggle_invert_bg!(state, rt)
+    end
+
     CImGui.Spacing()
     CImGui.Text("Curves")
     CImGui.Separator()
@@ -429,10 +450,12 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     swatch_w = 28.0f0
     line_h = CImGui.GetTextLineHeight()
     combo_w = CImGui.GetContentRegionAvail().x - swatch_w - 8.0f0
+    bg_u32 = col_u32(effective_bg_color(state), 1.0f0)
     let p = CImGui.GetCursorScreenPos(), dl = CImGui.GetWindowDrawList(), fh = CImGui.GetFrameHeight()
         cy = p.y + fh * 0.5f0
         sw_col = col_u32(active_cd.color, 0.85f0)
         sw_thick = clamp(active_cd.width * 0.5f0, 1.5f0, 8.0f0)
+        CImGui.AddRectFilled(dl, p, CImGui.ImVec2(p.x + swatch_w, p.y + fh), bg_u32, 2.0f0)
         CImGui.AddLine(dl, CImGui.ImVec2(p.x + 2.0f0, cy), CImGui.ImVec2(p.x + swatch_w - 2.0f0, cy), sw_col, sw_thick)
         CImGui.Dummy(CImGui.ImVec2(swatch_w, fh))
     end
@@ -446,6 +469,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
             cy = p.y + line_h * 0.5f0
             sw_col = col_u32(cd.color, 0.85f0)
             sw_thick = clamp(cd.width * 0.5f0, 1.5f0, 8.0f0)
+            CImGui.AddRectFilled(dl, p, CImGui.ImVec2(p.x + swatch_w, p.y + line_h), bg_u32, 2.0f0)
             CImGui.AddLine(dl, CImGui.ImVec2(p.x + 2.0f0, cy), CImGui.ImVec2(p.x + swatch_w - 2.0f0, cy), sw_col, sw_thick)
             CImGui.Dummy(CImGui.ImVec2(swatch_w, line_h))
             CImGui.SameLine()
@@ -573,7 +597,7 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
 
     CImGui.SameLine()
     CImGui.TextDisabled("Status: $(state.status_text)")
-    CImGui.TextDisabled("Keys: 'a' add, 'd' delete, 's' toggle sharp | Scroll: zoom | RMB: pan | Ctrl+LMB: reset zoom | Drop image to load")
+    CImGui.TextDisabled("Keys: 'a' add, 'd' delete, 's' sharp, 'b' invert bg | Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image")
     return nothing
 end
 

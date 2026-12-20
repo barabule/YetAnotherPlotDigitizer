@@ -108,6 +108,22 @@ end
     @test size(rgba) == (4, 480, 640)
     @test eltype(rgba) === UInt8
     @test w == 480 && h == 640
+
+    # Background color detection and inversion
+    white_img = fill(RGB(1.0, 1.0, 1.0), 100, 100)
+    white_img[1:5, 1:5] .= RGB(0.0, 0.0, 0.0)
+    st_w = YAPD.AppState(white_img)
+    @test st_w.bg_color ≈ RGB{Float32}(1.0f0, 1.0f0, 1.0f0) atol = 0.05
+    @test !st_w.invert_bg
+    @test YAPD.effective_bg_color(st_w) == st_w.bg_color
+    st_w.invert_bg = true
+    @test YAPD.effective_bg_color(st_w) ≈ RGB{Float32}(0.0f0, 0.0f0, 0.0f0) atol = 0.05
+
+    rgba_inv, _, _ = YAPD.to_rgba_bytes(fill(RGB(1.0, 0.0, 0.5), 2, 2); invert = true)
+    @test rgba_inv[1, 1, 1] == 0x00
+    @test rgba_inv[2, 1, 1] == 0xff
+    @test rgba_inv[3, 1, 1] == 0x7f || rgba_inv[3, 1, 1] == 0x80
+    @test rgba_inv[4, 1, 1] == 0xff
 end
 
 @testset "Allocation-free eval_curve! & in-place move!" begin
