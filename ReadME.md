@@ -40,7 +40,9 @@ main()
 2. Launch it with `julia -i script.jl` (or via a shell / `.bat` script).
 
 ## First Steps
-* Drag and drop any image file onto the window to load and display it.
+* Drag and drop any image file onto the window to load and display it, **or paste a screenshot from the clipboard** using **`Ctrl+V`** or the **Paste Image (Ctrl+V)** button in the sidebar.
+  * *Linux note:* Clipboard image paste uses `wl-paste` (Wayland) or `xclip` (X11).
+  * *macOS / Windows:* Uses `pngpaste` / `osascript` (macOS) or PowerShell (Windows).
 * The dominant background color is automatically detected on load, and two 10-color perceptual palettes (for the normal and inverted backgrounds) are generated.
 * Press **`b`** (or toggle **Invert image (b)** in the sidebar) to invert only the background image for better contrast without changing the app UI.
 * **Navigation:** Scroll wheel zooms toward the cursor, **RMB** drag pans, **Ctrl + LMB** resets zoom to fit, and resizing the window automatically re-centers and fits the image.

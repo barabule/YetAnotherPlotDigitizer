@@ -125,6 +125,31 @@ function toggle_invert_bg!(state::AppState, rt::GuiRuntime)
     return nothing
 end
 
+function apply_loaded_image!(state::AppState, rt::GuiRuntime, img, label::AbstractString; export_folder::Union{Nothing, String} = nothing)
+    state.ref_img = img
+    state.bg_color = detect_dominant_bg(img)
+    state.invert_bg = false
+    p_norm, p_inv = make_bg_palettes(state.bg_color; n = length(state.palette_normal))
+    state.palette_normal = p_norm
+    state.palette_inverted = p_inv
+    state.cmap = vcat(p_norm, p_inv)
+    upload_image_texture!(rt, img; invert = false, reset_fit = true)
+    state.scale_rect = default_scale_markers((rt.img_w, rt.img_h))
+    X1, X2, Y1, Y2 = state.scale_rect
+    bbox = (X1[1], X2[1], Y1[2], Y2[2])
+    cd = CurveData(bbox, "Curve 1", first(state.cmap))
+    state.all_curves = CurveData[cd]
+    state.edited_curve_id = 1
+    state.sync_export = false
+    lo, hi = overlap_x_bounds(state.all_curves)
+    state.sync_x_img = Float64[lo, hi]
+    state.export_folder = export_folder
+    state.status_text = "Loaded $label ($(rt.img_w)x$(rt.img_h))"
+    _sync_curve_ui!(state, rt)
+    _sync_export_ui!(state, rt)
+    return true
+end
+
 function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
     if !isfile(path)
         state.status_text = "File not found: $path"
@@ -132,31 +157,70 @@ function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
     end
     try
         img = load(path)
-        state.ref_img = img
-        state.bg_color = detect_dominant_bg(img)
-        state.invert_bg = false
-        p_norm, p_inv = make_bg_palettes(state.bg_color; n = length(state.palette_normal))
-        state.palette_normal = p_norm
-        state.palette_inverted = p_inv
-        state.cmap = vcat(p_norm, p_inv)
-        upload_image_texture!(rt, img; invert = false, reset_fit = true)
-        state.scale_rect = default_scale_markers((rt.img_w, rt.img_h))
-        X1, X2, Y1, Y2 = state.scale_rect
-        bbox = (X1[1], X2[1], Y1[2], Y2[2])
-        cd = CurveData(bbox, "Curve 1", first(state.cmap))
-        state.all_curves = CurveData[cd]
-        state.edited_curve_id = 1
-        state.sync_export = false
-        lo, hi = overlap_x_bounds(state.all_curves)
-        state.sync_x_img = Float64[lo, hi]
-        state.export_folder = dirname(abspath(path))
-        state.status_text = "Loaded $(basename(path)) ($(rt.img_w)x$(rt.img_h))"
-        _sync_curve_ui!(state, rt)
-        _sync_export_ui!(state, rt)
-        return true
+        return apply_loaded_image!(state, rt, img, basename(path); export_folder = dirname(abspath(path)))
     catch e
         state.status_text = "Failed to load image: $(sprint(showerror, e))"
         return false
+    end
+end
+
+function _fetch_clipboard_png(tmp_png::AbstractString)
+    if Sys.islinux()
+        is_wayland = get(ENV, "XDG_SESSION_TYPE", "") == "wayland" || haskey(ENV, "WAYLAND_DISPLAY")
+        if is_wayland && !isnothing(Sys.which("wl-paste"))
+            open(tmp_png, "w") do io
+                run(pipeline(`wl-paste --no-newline --type image/png`, stdout = io))
+            end
+            return true, ""
+        elseif !isnothing(Sys.which("xclip"))
+            open(tmp_png, "w") do io
+                run(pipeline(`xclip -selection clipboard -t image/png -o`, stdout = io))
+            end
+            return true, ""
+        elseif !isnothing(Sys.which("wl-paste"))
+            open(tmp_png, "w") do io
+                run(pipeline(`wl-paste --no-newline --type image/png`, stdout = io))
+            end
+            return true, ""
+        else
+            return false, "Install wl-paste (Wayland) or xclip (X11) for clipboard paste"
+        end
+    elseif Sys.isapple()
+        if !isnothing(Sys.which("pngpaste"))
+            run(`pngpaste $tmp_png`)
+            return true, ""
+        else
+            script = "try\nset imgData to the clipboard as «class PNGf»\nset f to open for access POSIX file \"$tmp_png\" with write permission\nwrite imgData to f\nclose access f\non error errMsg\ntry\nclose access POSIX file \"$tmp_png\"\nend try\nerror errMsg\nend try"
+            run(`osascript -e $script`)
+            return true, ""
+        end
+    elseif Sys.iswindows()
+        ps = "Add-Type -AssemblyName System.Windows.Forms; \$img = [System.Windows.Forms.Clipboard]::GetImage(); if (\$null -eq \$img) { exit 1 }; \$img.Save('$tmp_png', [System.Drawing.Imaging.ImageFormat]::Png)"
+        run(`powershell -NoProfile -Command $ps`)
+        return true, ""
+    end
+    return false, "Clipboard image paste not supported on this OS"
+end
+
+function paste_clipboard_image!(state::AppState, rt::GuiRuntime)
+    tmp_png = tempname() * ".png"
+    try
+        ok, msg = _fetch_clipboard_png(tmp_png)
+        if !ok
+            state.status_text = msg
+            return false
+        end
+        if !isfile(tmp_png) || filesize(tmp_png) == 0
+            state.status_text = "No image found in clipboard"
+            return false
+        end
+        img = load(tmp_png)
+        return apply_loaded_image!(state, rt, img, "clipboard image"; export_folder = pwd())
+    catch
+        state.status_text = "No image found in clipboard"
+        return false
+    finally
+        isfile(tmp_png) && rm(tmp_png; force = true)
     end
 end
 
@@ -495,7 +559,7 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
     draw_sync_lines!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
-    help_text = "Keys: 'a' add | 'd' delete | 's' sharp | 'b' invert bg  |  Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image"
+    help_text = "Keys: 'a' add | 'd' delete | 's' sharp | 'b' invert | Ctrl+V paste  |  Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image"
     txt_sz = CImGui.CalcTextSize(help_text)
     pad_x = 12.0f0
     pad_y = 6.0f0
@@ -557,6 +621,9 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     inv_ref = Ref(state.invert_bg)
     if CImGui.Checkbox("Invert image (b)", inv_ref)
         toggle_invert_bg!(state, rt)
+    end
+    if CImGui.Button("Paste Image (Ctrl+V)", CImGui.ImVec2(-1.0f0, 0.0f0))
+        paste_clipboard_image!(state, rt)
     end
 
     CImGui.Spacing()
@@ -853,6 +920,10 @@ function main(;
                 CImGui.ImGuiWindowFlags_NoBringToFrontOnFocus
 
         if CImGui.Begin("##MainWindow", C_NULL, flags)
+            io = CImGui.GetIO()
+            if !unsafe_load(io.WantTextInput) && unsafe_load(io.KeyCtrl) && CImGui.IsKeyPressed(CImGui.ImGuiKey_V, false)
+                paste_clipboard_image!(state, rt)
+            end
             avail = CImGui.GetContentRegionAvail()
             canvas_w = max(avail.x - sidebar_width - 8.0f0, 100.0f0)
             canvas_h = max(avail.y - bottombar_height - 8.0f0, 100.0f0)
