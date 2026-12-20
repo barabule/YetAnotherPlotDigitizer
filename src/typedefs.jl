@@ -173,10 +173,10 @@ end
 function get_attached_cp_and_handle(C::CubicBezierCurve, id::Integer)
     if is_control_point(id-1)
         id_CP = id-1
-        id_handle = id-1 ==1 ? nothing : id-2
+        id_handle = id-1 == 1 ? 0 : id-2
     else
         id_CP = id+1
-        id_handle = id+1 == length(C.points) ? nothing : id + 2
+        id_handle = id+1 == length(C.points) ? 0 : id + 2
     end
     return (id_CP, id_handle)
 end
@@ -230,7 +230,7 @@ function move_handle!(C::CubicBezierCurve, ids, position)
     cp_id = div(id_CP-1, 3) + 1
     !C.is_smooth[cp_id] && return nothing#only move this handle  
     
-    isnothing(id_other_handle) && return nothing # 1st or last CP    
+    id_other_handle == 0 && return nothing # 1st or last CP    
     
     #if smooth, preserve the length of the other handle and make it parallel to this handle, leave the CP alone
     handle_length_other = norm(C.points[id_CP] - C.points[id_other_handle])

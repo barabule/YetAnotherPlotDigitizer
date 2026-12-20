@@ -64,16 +64,19 @@ function remove_point(c::InterpolationCurve, pos)
     return InterpolationCurve(pts, c.kind)
 end
 
+function move!(c::InterpolationCurve, idx, pos)
+    move_itp!(c.points, idx, pos)
+    c.itp = make_new_interpolator(c.points, c.kind)
+    return c
+end
+
 function move_point(c::CubicBezierCurve, idx, pos)
-    C = CubicBezierCurve(copy(c.points), copy(c.is_smooth))
-    move!(C, idx, pos)
-    return C
+    move!(c, idx, pos)
+    return c
 end
 
 function move_point(c::InterpolationCurve, idx, pos)
-    pts = copy(c.points)
-    move_itp!(pts, idx, pos)
-    return InterpolationCurve(pts, c.kind)
+    return move!(c, idx, pos)
 end
 
 function toggle_sharp(c::CubicBezierCurve, pos)
@@ -86,6 +89,53 @@ end
 toggle_sharp(c::InterpolationCurve, pos) = c
 
 # --- Evaluation & sampling ---
+
+"""
+    eval_curve!(buffer::AbstractVector{SVector{2, F}}, c::AbstractCurve) where {F<:AbstractFloat}
+
+Overwrite `buffer` in-place with `length(buffer)` points sampled uniformly in the
+parameter space of `c`, without allocating.
+"""
+function eval_curve!(buffer::AbstractVector{SVector{2, F}}, c::CubicBezierCurve) where {F<:AbstractFloat}
+    M = length(buffer)
+    M == 0 && return buffer
+    pts = c.points
+    if M == 1
+        buffer[1] = SVector{2, F}(pts[1])
+        return buffer
+    end
+    nseg = number_of_cubic_segments(pts)
+    inv_denom = nseg / (M - 1)
+    @inbounds for i in 1:M
+        u = (i - 1) * inv_denom
+        seg = min(floor(Int, u), nseg - 1)
+        t = u - seg
+        idx = 3 * seg + 1
+        p = cubic_bezier_point(t, pts[idx], pts[idx + 1], pts[idx + 2], pts[idx + 3])
+        buffer[i] = SVector{2, F}(p[1], p[2])
+    end
+    return buffer
+end
+
+function eval_curve!(buffer::AbstractVector{SVector{2, F}}, c::InterpolationCurve) where {F<:AbstractFloat}
+    M = length(buffer)
+    M == 0 && return buffer
+    itp = c.itp
+    t_vec = itp.t
+    t0 = first(t_vec)
+    t1 = last(t_vec)
+    if M == 1
+        buffer[1] = SVector{2, F}(t0, itp(t0))
+        return buffer
+    end
+    dt = (t1 - t0) / (M - 1)
+    @inbounds for i in 1:M
+        ti = i == M ? t1 : t0 + (i - 1) * dt
+        ui = itp(ti)
+        buffer[i] = SVector{2, F}(ti, ui)
+    end
+    return buffer
+end
 
 """
     eval_curve(c::AbstractCurve; samples = 1000)
@@ -186,10 +236,13 @@ end
 
 add(CD::CurveData, pos) = CurveData(CD.name, CD.color, add_point(CD.curve, pos))
 rem(CD::CurveData, pos) = CurveData(CD.name, CD.color, remove_point(CD.curve, pos))
-move(CD::CurveData, idx, pos) = CurveData(CD.name, CD.color, move_point(CD.curve, idx, pos))
+move!(CD::CurveData, idx, pos) = (move!(CD.curve, idx, pos); CD)
+move(CD::CurveData, idx, pos) = move!(CD, idx, pos)
 toggle_sharp(CD::CurveData, pos) = CurveData(CD.name, CD.color, toggle_sharp(CD.curve, pos))
 change_curve_type(CD::CurveData, ct::Symbol) = CurveData(CD.name, CD.color, change_curve_type(CD.curve, ct))
 
+eval_curve!(buffer::AbstractVector{SVector{2, F}}, CD::CurveData) where {F<:AbstractFloat} =
+    eval_curve!(buffer, CD.curve)
 eval_curve(CD::CurveData; samples = 1000) = eval_curve(CD.curve; samples)
 sample_curve(CD::CurveData; samples = 1000, arclen = false, lut_samples = 100) =
     sample_curve(CD.curve; samples, arclen, lut_samples)

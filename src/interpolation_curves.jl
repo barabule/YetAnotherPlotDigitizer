@@ -42,7 +42,7 @@ struct NearestNeighborInterpolator{T<:Real}
     end
 end
 
-function (NN::NearestNeighborInterpolator{T})(ti::T) where T
+function (NN::NearestNeighborInterpolator{T})(ti::Real) where T
     u, t = NN.u, NN.t
     ti <= first(t) && return first(u)
     ti >= last(t)  && return last(u)
@@ -99,7 +99,7 @@ Unified curve wrapper around `DataInterpolations.AbstractInterpolation` and
 `NearestNeighborInterpolator`, storing the control points, interpolation kind
 (`Symbol`), and the compiled interpolator instance.
 """
-struct InterpolationCurve{T<:Real, I<:ITP} <: AbstractCurve{T}
+mutable struct InterpolationCurve{T<:Real, I<:ITP} <: AbstractCurve{T}
     points::Vector{SVector{2, T}}
     kind::Symbol
     itp::I

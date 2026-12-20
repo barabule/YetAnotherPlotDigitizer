@@ -98,3 +98,38 @@ end
     @test st.cam_zoom == 1.0
     @test st.edited_curve_id == 1
 end
+
+@testset "Allocation-free eval_curve! & in-place move!" begin
+    bbox = (0.0, 10.0, 0.0, 10.0)
+    buf = Vector{SVector{2, Float32}}(undef, 200)
+
+    # Bezier: 0 allocations for eval_curve! and move!
+    cd_bez = YAPD.CurveData(bbox, "Bez", RGB(1.0, 0.0, 0.0); itp = :bezier)
+    pts_ref = cd_bez.points
+    YAPD.eval_curve!(buf, cd_bez) # warmup
+    @test (@allocated YAPD.eval_curve!(buf, cd_bez)) == 0
+    @test buf[1] ≈ SVector{2, Float32}(cd_bez.points[1])
+    @test buf[end] ≈ SVector{2, Float32}(cd_bez.points[end])
+
+    YAPD.move!(cd_bez, 2, SVector(3.0, 4.0)) # warmup
+    alloc_move(c, idx, pos) = @allocated YAPD.move!(c, idx, pos)
+    alloc_move(cd_bez, 2, SVector(3.1, 4.1)) # compile
+    @test alloc_move(cd_bez, 2, SVector(3.5, 4.5)) == 0
+    @test cd_bez.points === pts_ref
+    @test cd_bez.points[2] == SVector(3.5, 4.5)
+
+    # InterpolationCurve: 0 allocations for eval_curve! across all types, in-place points update
+    for ct in YAPD.InterpolationTypeList
+        ct == :bezier && continue
+        cd_itp = YAPD.change_curve_type(cd_bez, ct)
+        itp_pts_ref = cd_itp.points
+        YAPD.eval_curve!(buf, cd_itp) # warmup
+        @test (@allocated YAPD.eval_curve!(buf, cd_itp)) == 0
+        @test buf[1][1] ≈ Float32(cd_itp.points[1][1])
+        @test buf[end][1] ≈ Float32(cd_itp.points[end][1])
+
+        YAPD.move!(cd_itp, 2, SVector(cd_itp.points[2][1], 5.0))
+        @test cd_itp.points === itp_pts_ref
+        @test cd_itp.points[2][2] == 5.0
+    end
+end
