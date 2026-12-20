@@ -11,7 +11,6 @@ using StaticArrays
 using FileIO
 using Colors
 using DelimitedFiles
-using DataInterpolations
 using FileTypes
 
 include("typedefs.jl")
