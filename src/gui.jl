@@ -410,6 +410,19 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     draw_curve!(draw_list, state.all_curves[state.edited_curve_id], rt, origin, state.cam_offset, state.cam_zoom; is_active = true)
     draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
+    help_text = "Keys: 'a' add | 'd' delete | 's' sharp | 'b' invert bg  |  Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image"
+    txt_sz = CImGui.CalcTextSize(help_text)
+    pad_x = 12.0f0
+    pad_y = 6.0f0
+    banner_w = txt_sz.x + 2.0f0 * pad_x
+    banner_h = txt_sz.y + 2.0f0 * pad_y
+    bx = origin.x + max(8.0f0, (canvas_w - banner_w) * 0.5f0)
+    by = origin.y + 10.0f0
+    CImGui.AddRectFilled(draw_list, CImGui.ImVec2(bx, by), CImGui.ImVec2(bx + banner_w, by + banner_h),
+                         col_u32(RGB(0.08, 0.08, 0.10), 0.72f0), 6.0f0)
+    CImGui.AddText(draw_list, CImGui.ImVec2(bx + pad_x, by + pad_y),
+                   col_u32(RGB(0.92, 0.92, 0.95), 0.95f0), help_text)
+
     CImGui.PopClipRect(draw_list)
     return nothing
 end
@@ -619,19 +632,25 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
         end
     end
 
-    CImGui.SameLine()
-    CImGui.TextDisabled("Status: $(state.status_text)")
-    CImGui.TextDisabled("Keys: 'a' add, 'd' delete, 's' sharp, 'b' invert bg | Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image")
+    CImGui.Spacing()
+    CImGui.Spacing()
+    status_str = "Status: $(state.status_text)"
+    txt_w = CImGui.CalcTextSize(status_str).x
+    box_w = CImGui.GetContentRegionAvail().x
+    if box_w > txt_w
+        CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - txt_w) * 0.5f0)
+    end
+    CImGui.TextDisabled(status_str)
     return nothing
 end
 
 function main(;
         num_colors = 32,
-        sidebar_width = 230.0f0,
-        bottombar_height = 68.0f0,
+        sidebar_width = 260.0f0,
+        bottombar_height = 88.0f0,
         PICK_THRESHOLD = 12.0,
         number_of_fine_points = 1000,
-        window_size = (1100, 760),
+        window_size = (1150, 780),
     )
 
     assets_folder = joinpath(dirname(@__DIR__), "assets")
@@ -647,6 +666,8 @@ function main(;
     CImGui.set_backend(:GlfwOpenGL3)
     ctx = CImGui.CreateContext()
     CImGui.StyleColorsDark()
+    style = Ptr{CImGui.lib.ImGuiStyle}(CImGui.GetStyle())
+    style.FontScaleMain = 1.25f0
 
     CImGui.render(ctx; window_size, window_title = "YetAnotherPlotDigitizer") do
         if !rt.drop_registered
@@ -699,7 +720,9 @@ function main(;
             end
             CImGui.EndChild()
 
-            if CImGui.BeginChild("##BottomPane", CImGui.ImVec2(avail.x, bottombar_height), true)
+            bottom_box_w = min(canvas_w, 560.0f0)
+            CImGui.SetCursorPosX(CImGui.GetCursorPosX() + max(0.0f0, (canvas_w - bottom_box_w) * 0.5f0))
+            if CImGui.BeginChild("##BottomPane", CImGui.ImVec2(bottom_box_w, bottombar_height), true)
                 render_bottombar!(state, rt)
             end
             CImGui.EndChild()
