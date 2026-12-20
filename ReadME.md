@@ -68,9 +68,10 @@ main()
 * Rename the active curve (press **Enter**), pick a color from the 2-row background-aware perceptual palette or the custom color picker, and adjust its **linewidth** (`1.0–20.0 px`).
 
 ## Export
-* Choose the number of exported **Points**, output delimiter (**CSV**, **Tab**, **Space**, **Semicolon**), and click **Export** (exports to the loaded image's folder, or the working directory for the default image).
-* **Standard export:** Exports one file per curve, sampled uniformly in arclength by default, or uniformly in X when **Sample in X** is checked.
+* Choose the number of exported **Points**, output delimiter (**CSV**, **Tab**, **Space**, **Semicolon**), and click **Export**.
+* Clicking **Export** opens a native file/folder dialog (via `NativeFileDialog`), defaulting to the loaded image's folder (or your home folder if no image file path is associated).
+* **Standard export:** Prompts for an output folder and exports one file per curve, sampled uniformly in arclength by default, or uniformly in X when **Sample in X** is checked.
 * **Synchronized X export (`Sync X`):**
-  * Exports all curves into a single combined file (`exported_curves.csv` or `exported_curves.txt`) with `X` in column 1 and each curve's `Y` values in columns `2..N+1`, complete with a header row.
+  * Prompts for a single output filename and exports all curves into that combined file with `X` in column 1 and each curve's `Y` values in columns `2..N+1`, complete with a header row.
   * Two draggable vertical **`xmin` / `xmax`** lines appear on the canvas, linked bidirectionally with the **`xmin` / `xmax`** output-unit textboxes and clamped to the maximum overlapping X interval of all curves.
   * For **Tab** and **Space** delimited exports, whitespace in curve names is normalized to `_` in the header row.
