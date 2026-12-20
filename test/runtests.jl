@@ -140,6 +140,25 @@ end
     src = (def_sr[1][1], def_sr[2][1], def_sr[3][2], def_sr[4][2])
     top_vs_bot = YAPD.transform_pts([SVector(50.0, 20.0), SVector(50.0, 80.0)], src, [0.0, 1.0, 0.0, 1.0], [:linear, :linear])
     @test top_vs_bot[1, 2] > top_vs_bot[2, 2]
+
+    # Scale line sticking: crossing stops at line, slides orthogonally, unsticks past threshold
+    stick_flags = [true, false, true, false] # X1 and Y1 enabled
+    sr_stick = [SVector(10.0f0, 0.0f0), SVector(90.0f0, 0.0f0), SVector(0.0f0, 80.0f0), SVector(0.0f0, 20.0f0)]
+    # Approaching X1=10 without crossing -> free
+    p, sx, sy = YAPD.apply_scale_stick(SVector(5.0, 40.0), SVector(8.0, 42.0), sr_stick, stick_flags, 0, 0, 10.0)
+    @test p == SVector(8.0, 42.0) && sx == 0 && sy == 0
+    # Crossing X1=10 -> stops at x=10, y moves freely
+    p, sx, sy = YAPD.apply_scale_stick(SVector(8.0, 42.0), SVector(12.0, 50.0), sr_stick, stick_flags, sx, sy, 10.0)
+    @test p == SVector(10.0, 50.0) && sx == 1 && sy == 0
+    # Moving within threshold -> stays stuck on X1=10, slides in y
+    p, sx, sy = YAPD.apply_scale_stick(SVector(12.0, 50.0), SVector(18.0, 60.0), sr_stick, stick_flags, sx, sy, 10.0)
+    @test p == SVector(10.0, 60.0) && sx == 1 && sy == 0
+    # Dragging far enough away (> 10.0) -> unsticks
+    p, sx, sy = YAPD.apply_scale_stick(SVector(18.0, 60.0), SVector(22.0, 65.0), sr_stick, stick_flags, sx, sy, 10.0)
+    @test p == SVector(22.0, 65.0) && sx == 0 && sy == 0
+    # Crossing Y1=80 -> stops at y=80, slides in x
+    p, sx, sy = YAPD.apply_scale_stick(SVector(22.0, 75.0), SVector(30.0, 84.0), sr_stick, stick_flags, 0, 0, 10.0)
+    @test p == SVector(30.0, 80.0) && sx == 0 && sy == 3
 end
 
 @testset "AppState" begin

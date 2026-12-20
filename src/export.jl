@@ -194,6 +194,7 @@ mutable struct AppState
     invert_bg::Bool
     scale_rect::Vector{SVector{2, Float32}}
     scale_type::Vector{Symbol}
+    scale_stick::Vector{Bool}
     plot_range::Vector{Float64}
     freeze_scale::Bool
     all_curves::Vector{CurveData}
@@ -226,6 +227,41 @@ function make_bg_palettes(bg::Color; n::Int = 10)
     p_norm = RGB{Float64}.(distinguishable_colors(n, [bg64, rand(RGB{Float64})]; dropseed = true))
     p_inv = RGB{Float64}.(distinguishable_colors(n, [inv_bg64, rand(RGB{Float64})]; dropseed = true))
     return p_norm, p_inv
+end
+
+function _stick_axis(prev_v::Float64, cur_v::Float64, lines, stick_flags, idx_range, stuck_id::Int, unstick_thresh::Float64)
+    if stuck_id != 0
+        if !stick_flags[stuck_id]
+            return cur_v, 0
+        end
+        line_v = Float64(lines[stuck_id])
+        if abs(cur_v - line_v) > unstick_thresh
+            return cur_v, 0
+        end
+        return line_v, stuck_id
+    end
+    for i in idx_range
+        stick_flags[i] || continue
+        line_v = Float64(lines[i])
+        if (prev_v - line_v) * (cur_v - line_v) <= 0.0 && abs(cur_v - line_v) <= unstick_thresh
+            return line_v, i
+        end
+    end
+    return cur_v, 0
+end
+
+"""
+    apply_scale_stick(prev_pos, cur_pos, scale_rect, scale_stick, stuck_x, stuck_y, unstick_thresh)
+
+Apply crossing-stop and unstick behavior against enabled `scale_rect` lines.
+Returns `(new_pos::SVector{2, Float64}, new_stuck_x::Int, new_stuck_y::Int)`.
+"""
+function apply_scale_stick(prev_pos, cur_pos, scale_rect, scale_stick, stuck_x::Int, stuck_y::Int, unstick_thresh::Float64)
+    x_lines = (scale_rect[1][1], scale_rect[2][1], 0.0f0, 0.0f0)
+    y_lines = (0.0f0, 0.0f0, scale_rect[3][2], scale_rect[4][2])
+    nx, new_sx = _stick_axis(Float64(prev_pos[1]), Float64(cur_pos[1]), x_lines, scale_stick, 1:2, stuck_x, unstick_thresh)
+    ny, new_sy = _stick_axis(Float64(prev_pos[2]), Float64(cur_pos[2]), y_lines, scale_stick, 3:4, stuck_y, unstick_thresh)
+    return SVector{2, Float64}(nx, ny), new_sx, new_sy
 end
 
 function clamp_sync_bounds!(state::AppState)
@@ -261,6 +297,7 @@ function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_exp
         false,
         scale_rect,
         [:linear, :linear],
+        fill(false, 4),
         [0.0, 1.0, 0.0, 1.0],
         false,
         CurveData[cd_init],

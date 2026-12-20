@@ -12,8 +12,11 @@ mutable struct GuiRuntime
     needs_fit::Bool
     drop_registered::Bool
     pending_drop::Union{Nothing, String}
-    dragged_target::Symbol # :none, :scale, :curve
+    dragged_target::Symbol # :none, :scale, :sync_line, :curve
     dragged_index::Int
+    prev_drag_img::SVector{2, Float64}
+    stuck_x_line::Int
+    stuck_y_line::Int
     eval_buf::Vector{SVector{2, Float32}}
     screen_buf::Vector{CImGui.ImVec2}
     name_buf::Vector{UInt8}
@@ -41,6 +44,9 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         false,
         nothing,
         :none,
+        0,
+        SVector{2, Float64}(0.0, 0.0),
+        0,
         0,
         Vector{SVector{2, Float32}}(undef, num_eval_points),
         Vector{CImGui.ImVec2}(undef, num_eval_points),
@@ -418,6 +424,9 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
                     if idx != -1
                         rt.dragged_target = :curve
                         rt.dragged_index = idx
+                        rt.prev_drag_img = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
+                        rt.stuck_x_line = 0
+                        rt.stuck_y_line = 0
                     end
                 end
             end
@@ -455,12 +464,22 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
             end
         elseif rt.dragged_target == :curve
             cd = state.all_curves[state.edited_curve_id]
-            move!(cd, rt.dragged_index, img_pos)
+            unstick_thresh = 18.0 / state.cam_zoom
+            stick_pos, sx, sy = apply_scale_stick(
+                rt.prev_drag_img, img_pos, state.scale_rect, state.scale_stick,
+                rt.stuck_x_line, rt.stuck_y_line, unstick_thresh
+            )
+            rt.stuck_x_line = sx
+            rt.stuck_y_line = sy
+            rt.prev_drag_img = img_pos
+            move!(cd, rt.dragged_index, stick_pos)
             state.sync_export && _sync_export_ui!(state, rt)
         end
     elseif !CImGui.IsMouseDown(CImGui.ImGuiMouseButton_Left)
         rt.dragged_target = :none
         rt.dragged_index = 0
+        rt.stuck_x_line = 0
+        rt.stuck_y_line = 0
     end
 
     for (i, cd) in enumerate(state.all_curves)
@@ -509,6 +528,14 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
             state.status_text = "$(scale_labels[i]) set to $(state.plot_range[i])"
         end
         CImGui.PopItemWidth()
+        CImGui.SameLine()
+        stick_ref = Ref(state.scale_stick[i])
+        if CImGui.Checkbox("##stick_$i", stick_ref)
+            state.scale_stick[i] = stick_ref[]
+        end
+        if CImGui.IsItemHovered()
+            CImGui.SetTooltip("Stick dragged points when crossing $(scale_labels[i])")
+        end
     end
 
     logx_ref = Ref(state.scale_type[1] == :log)
