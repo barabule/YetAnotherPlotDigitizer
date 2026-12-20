@@ -128,6 +128,8 @@ export settings, and viewport state.
 """
 mutable struct AppState
     cmap::Vector{RGB{Float64}}
+    palette_normal::Vector{RGB{Float64}}
+    palette_inverted::Vector{RGB{Float64}}
     ref_img::Any
     bg_color::RGB{Float32}
     invert_bg::Bool
@@ -151,15 +153,32 @@ function effective_bg_color(state::AppState)
     return state.invert_bg ? RGB{Float32}(1.0f0 - c.r, 1.0f0 - c.g, 1.0f0 - c.b) : c
 end
 
-function AppState(ref_img; num_colors::Int = 32, num_export::Int = 100)
-    cmap = RGB{Float64}.(distinguishable_colors(num_colors, rand(RGB)))
+"""
+    make_bg_palettes(bg::Color; n::Int = 10) -> (normal, inverted)
+
+Generate two `n`-color palettes using `Colors.distinguishable_colors` that are
+perceptually distinguishable against `bg` (row 1) and `1 - bg` (row 2).
+"""
+function make_bg_palettes(bg::Color; n::Int = 10)
+    bg64 = RGB{Float64}(bg)
+    inv_bg64 = RGB{Float64}(1.0 - bg64.r, 1.0 - bg64.g, 1.0 - bg64.b)
+    p_norm = RGB{Float64}.(distinguishable_colors(n, [bg64, rand(RGB{Float64})]; dropseed = true))
+    p_inv = RGB{Float64}.(distinguishable_colors(n, [inv_bg64, rand(RGB{Float64})]; dropseed = true))
+    return p_norm, p_inv
+end
+
+function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_export::Int = 100)
     bg_color = detect_dominant_bg(ref_img)
+    p_norm, p_inv = make_bg_palettes(bg_color; n = palette_cols)
+    cmap = vcat(p_norm, p_inv)
     scale_rect = default_scale_markers((size(ref_img, 2), size(ref_img, 1)))
     X1, X2, Y1, Y2 = scale_rect
     bbox = (X1[1], X2[1], Y1[2], Y2[2])
     cd_init = CurveData(bbox, "Curve 1", first(cmap))
     return AppState(
         cmap,
+        p_norm,
+        p_inv,
         ref_img,
         bg_color,
         false,

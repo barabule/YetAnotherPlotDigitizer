@@ -109,7 +109,7 @@ end
     @test eltype(rgba) === UInt8
     @test w == 480 && h == 640
 
-    # Background color detection and inversion
+    # Background color detection, inversion, and perceptual palettes
     white_img = fill(RGB(1.0, 1.0, 1.0), 100, 100)
     white_img[1:5, 1:5] .= RGB(0.0, 0.0, 0.0)
     st_w = YAPD.AppState(white_img)
@@ -118,6 +118,11 @@ end
     @test YAPD.effective_bg_color(st_w) == st_w.bg_color
     st_w.invert_bg = true
     @test YAPD.effective_bg_color(st_w) ≈ RGB{Float32}(0.0f0, 0.0f0, 0.0f0) atol = 0.05
+
+    @test length(st_w.palette_normal) == 10
+    @test length(st_w.palette_inverted) == 10
+    @test all(c -> colordiff(c, st_w.bg_color) > 15.0, st_w.palette_normal)
+    @test all(c -> colordiff(c, RGB{Float32}(0.0f0, 0.0f0, 0.0f0)) > 15.0, st_w.palette_inverted)
 
     rgba_inv, _, _ = YAPD.to_rgba_bytes(fill(RGB(1.0, 0.0, 0.5), 2, 2); invert = true)
     @test rgba_inv[1, 1, 1] == 0x00

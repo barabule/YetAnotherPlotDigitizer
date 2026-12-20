@@ -116,6 +116,10 @@ function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
         state.ref_img = img
         state.bg_color = detect_dominant_bg(img)
         state.invert_bg = false
+        p_norm, p_inv = make_bg_palettes(state.bg_color; n = length(state.palette_normal))
+        state.palette_normal = p_norm
+        state.palette_inverted = p_inv
+        state.cmap = vcat(p_norm, p_inv)
         upload_image_texture!(rt, img; invert = false, reset_fit = true)
         state.scale_rect = default_scale_markers((rt.img_w, rt.img_h))
         X1, X2, Y1, Y2 = state.scale_rect
@@ -516,6 +520,21 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
         end
     end
     CImGui.PopItemWidth()
+
+    for (row_idx, pal) in enumerate((state.palette_normal, state.palette_inverted))
+        CImGui.PushStyleVar(CImGui.ImGuiStyleVar_ItemSpacing, CImGui.ImVec2(3.0f0, 3.0f0))
+        for (col_idx, c) in enumerate(pal)
+            col_idx > 1 && CImGui.SameLine()
+            iv4 = CImGui.ImVec4(Float32(c.r), Float32(c.g), Float32(c.b), 1.0f0)
+            if CImGui.ColorButton("##pal_$(row_idx)_$(col_idx)", iv4, CImGui.ImGuiColorEditFlags_NoTooltip, CImGui.ImVec2(17.0f0, 17.0f0))
+                state.all_curves[state.edited_curve_id] = update(state.all_curves[state.edited_curve_id]; color = c)
+                rt.color_buf[1] = Float32(c.r)
+                rt.color_buf[2] = Float32(c.g)
+                rt.color_buf[3] = Float32(c.b)
+            end
+        end
+        CImGui.PopStyleVar()
+    end
 
     if CImGui.ColorEdit3("Color", pointer(rt.color_buf), CImGui.ImGuiColorEditFlags_NoInputs)
         new_col = RGB{Float64}(rt.color_buf[1], rt.color_buf[2], rt.color_buf[3])
