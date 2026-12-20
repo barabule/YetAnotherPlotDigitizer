@@ -465,6 +465,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     end
 
     CImGui.Spacing()
+    CImGui.Dummy(CImGui.ImVec2(0.0f0, 10.0f0))
     CImGui.Text("Curves")
     CImGui.Separator()
 
@@ -565,6 +566,8 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     end
     CImGui.PopItemWidth()
 
+    CImGui.Spacing()
+    CImGui.Text("Curve type")
     active_cd = state.all_curves[state.edited_curve_id]
     cur_itp_idx = ITP_Dict[active_cd.curve_type]
     CImGui.PushItemWidth(-1.0f0)
@@ -617,8 +620,13 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
         state.export_horizontal = horiz_ref[]
     end
 
-    CImGui.SameLine()
-    if CImGui.Button("Export")
+    CImGui.Spacing()
+    btn_w = 110.0f0
+    box_w = CImGui.GetContentRegionAvail().x
+    if box_w > btn_w
+        CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - btn_w) * 0.5f0)
+    end
+    if CImGui.Button("Export", CImGui.ImVec2(btn_w, 0.0f0))
         try
             export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
                           N = state.num_export,
@@ -633,7 +641,6 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     end
 
     CImGui.Spacing()
-    CImGui.Spacing()
     status_str = "Status: $(state.status_text)"
     txt_w = CImGui.CalcTextSize(status_str).x
     box_w = CImGui.GetContentRegionAvail().x
@@ -647,7 +654,7 @@ end
 function main(;
         num_colors = 32,
         sidebar_width = 260.0f0,
-        bottombar_height = 88.0f0,
+        bottombar_height = 118.0f0,
         PICK_THRESHOLD = 12.0,
         number_of_fine_points = 1000,
         window_size = (1150, 780),
