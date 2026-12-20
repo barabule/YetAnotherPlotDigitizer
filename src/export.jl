@@ -1,10 +1,18 @@
 # GUI-agnostic coordinate transforms, export, and application state
 
+function normalize_header_name(name::AbstractString, format::Symbol)
+    if format === :tab || format === :space
+        return replace(strip(name), r"\s+" => "_")
+    end
+    return String(name)
+end
+
 function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
                     N = 100,
                     format = :csv,
                     export_folder::Union{Nothing, String} = nothing,
-                    sample_horizontal = false)
+                    sample_horizontal = false,
+                    sync_x::Union{Nothing, Tuple{Float64, Float64}} = nothing)
 
     if format == :csv
         ext, delim = ".csv", ','
@@ -20,6 +28,32 @@ function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
 
     X1, X2, Y1, Y2 = scale_rect
     source = (X1[1], X2[1], Y1[2], Y2[2])
+
+    if !isnothing(sync_x)
+        xs_img = collect(LinRange(sync_x[1], sync_x[2], N))
+        ncurves = length(ALL_CURVES)
+        mat = zeros(eltype(source[1]), N, 1 + ncurves)
+        header = Vector{String}(undef, 1 + ncurves)
+        header[1] = "X"
+
+        for (k, CD) in enumerate(ALL_CURVES)
+            data = sample_curve_at_x(CD, xs_img)
+            tdata = transform_pts(data, source, plot_range, scale_type)
+            if k == 1
+                mat[:, 1] .= tdata[:, 1]
+            end
+            mat[:, 1 + k] .= tdata[:, 2]
+            header[1 + k] = normalize_header_name(CD.name, format)
+        end
+
+        fn = isnothing(export_folder) ? "exported_curves" * ext : joinpath(export_folder, "exported_curves" * ext)
+        open(fn, "w") do io
+            writedlm(io, permutedims(header), delim)
+            writedlm(io, mat, delim)
+        end
+        @info "Exported" fn
+        return nothing
+    end
 
     for CD in ALL_CURVES
         fn = isnothing(export_folder) ? CD.name * ext : joinpath(export_folder, CD.name * ext)
@@ -58,13 +92,38 @@ function transform(coords::Vector{T}, source::Tuple{T1, T1}, target::Tuple{T2, T
     return @. exp((coords - X1) * s + lx1)
 end
 
+function img_x_to_out_x(x_img::Real, scale_rect, plot_range, scale_type_x::Symbol)
+    X1, X2 = Float64(scale_rect[1][1]), Float64(scale_rect[2][1])
+    x1, x2 = Float64(plot_range[1]), Float64(plot_range[2])
+    X1 == X2 && return x1
+    if scale_type_x == :log
+        (x1 <= 0 || x2 <= 0) && return NaN
+        lx1, lx2 = log(x1), log(x2)
+        return exp((Float64(x_img) - X1) * (lx2 - lx1) / (X2 - X1) + lx1)
+    end
+    return (Float64(x_img) - X1) * (x2 - x1) / (X2 - X1) + x1
+end
+
+function out_x_to_img_x(x_out::Real, scale_rect, plot_range, scale_type_x::Symbol)
+    X1, X2 = Float64(scale_rect[1][1]), Float64(scale_rect[2][1])
+    x1, x2 = Float64(plot_range[1]), Float64(plot_range[2])
+    if scale_type_x == :log
+        (x1 <= 0 || x2 <= 0 || x_out <= 0) && return X1
+        lx1, lx2 = log(x1), log(x2)
+        lx1 == lx2 && return X1
+        return (log(Float64(x_out)) - lx1) * (X2 - X1) / (lx2 - lx1) + X1
+    end
+    x1 == x2 && return X1
+    return (Float64(x_out) - x1) * (X2 - X1) / (x2 - x1) + X1
+end
+
 function default_scale_markers(imsize)
     w, h = Float32(imsize[1]), Float32(imsize[2])
     return SVector{2, Float32}[
-        SVector{2, Float32}(0.1f0 * w, 0.1f0 * h),
-        SVector{2, Float32}(0.9f0 * w, 0.1f0 * h),
-        SVector{2, Float32}(0.5f0 * w, 0.1f0 * h),
-        SVector{2, Float32}(0.5f0 * w, 0.9f0 * h),
+        SVector{2, Float32}(0.1f0 * w, 0.9f0 * h), # X1 (left)
+        SVector{2, Float32}(0.9f0 * w, 0.9f0 * h), # X2 (right)
+        SVector{2, Float32}(0.5f0 * w, 0.9f0 * h), # Y1 (bottom, y_min)
+        SVector{2, Float32}(0.5f0 * w, 0.1f0 * h), # Y2 (top, y_max)
     ]
 end
 
@@ -142,6 +201,8 @@ mutable struct AppState
     num_export::Int
     export_format::Symbol
     export_horizontal::Bool
+    sync_export::Bool
+    sync_x_img::Vector{Float64}
     export_folder::Union{Nothing, String}
     status_text::String
     cam_offset::SVector{2, Float64}
@@ -167,6 +228,21 @@ function make_bg_palettes(bg::Color; n::Int = 10)
     return p_norm, p_inv
 end
 
+function clamp_sync_bounds!(state::AppState)
+    lo, hi = overlap_x_bounds(state.all_curves)
+    if lo > hi
+        mid = 0.5 * (lo + hi)
+        state.sync_x_img[1] = mid
+        state.sync_x_img[2] = mid
+    else
+        x1 = clamp(state.sync_x_img[1], lo, hi)
+        x2 = clamp(state.sync_x_img[2], lo, hi)
+        state.sync_x_img[1] = min(x1, x2)
+        state.sync_x_img[2] = max(x1, x2)
+    end
+    return (lo, hi)
+end
+
 function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_export::Int = 100)
     bg_color = detect_dominant_bg(ref_img)
     p_norm, p_inv = make_bg_palettes(bg_color; n = palette_cols)
@@ -175,6 +251,7 @@ function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_exp
     X1, X2, Y1, Y2 = scale_rect
     bbox = (X1[1], X2[1], Y1[2], Y2[2])
     cd_init = CurveData(bbox, "Curve 1", first(cmap))
+    lo, hi = curve_x_bounds(cd_init)
     return AppState(
         cmap,
         p_norm,
@@ -191,6 +268,8 @@ function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_exp
         num_export,
         :csv,
         false,
+        false,
+        Float64[lo, hi],
         nothing,
         "Status",
         SVector{2, Float64}(0.0, 0.0),

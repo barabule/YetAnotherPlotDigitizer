@@ -20,6 +20,7 @@ mutable struct GuiRuntime
     last_curve_id::Int
     export_num_ref::Ref{Cint}
     scale_refs::Vector{Ref{Cdouble}}
+    sync_refs::Vector{Ref{Cdouble}}
     color_buf::Vector{Cfloat}
     width_ref::Ref{Cfloat}
 end
@@ -29,6 +30,8 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
     cd = state.all_curves[state.edited_curve_id]
     _sync_name_buf!(name_buf, cd.name)
     c = RGB{Float32}(cd.color)
+    sx1 = img_x_to_out_x(state.sync_x_img[1], state.scale_rect, state.plot_range, state.scale_type[1])
+    sx2 = img_x_to_out_x(state.sync_x_img[2], state.scale_rect, state.plot_range, state.scale_type[1])
     return GuiRuntime(
         nothing,
         size(state.ref_img, 2),
@@ -45,9 +48,17 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         state.edited_curve_id,
         Ref{Cint}(state.num_export),
         [Ref{Cdouble}(v) for v in state.plot_range],
+        [Ref{Cdouble}(sx1), Ref{Cdouble}(sx2)],
         Cfloat[c.r, c.g, c.b],
         Ref{Cfloat}(cd.width),
     )
+end
+
+function _sync_export_ui!(state::AppState, rt::GuiRuntime)
+    lo, hi = clamp_sync_bounds!(state)
+    rt.sync_refs[1][] = img_x_to_out_x(state.sync_x_img[1], state.scale_rect, state.plot_range, state.scale_type[1])
+    rt.sync_refs[2][] = img_x_to_out_x(state.sync_x_img[2], state.scale_rect, state.plot_range, state.scale_type[1])
+    return (lo, hi)
 end
 
 function _sync_name_buf!(buf::Vector{UInt8}, s::AbstractString)
@@ -129,9 +140,13 @@ function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
         cd = CurveData(bbox, "Curve 1", first(state.cmap))
         state.all_curves = CurveData[cd]
         state.edited_curve_id = 1
+        state.sync_export = false
+        lo, hi = overlap_x_bounds(state.all_curves)
+        state.sync_x_img = Float64[lo, hi]
         state.export_folder = dirname(abspath(path))
         state.status_text = "Loaded $(basename(path)) ($(rt.img_w)x$(rt.img_h))"
         _sync_curve_ui!(state, rt)
+        _sync_export_ui!(state, rt)
         return true
     catch e
         state.status_text = "Failed to load image: $(sprint(showerror, e))"
@@ -286,6 +301,22 @@ function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin:
     return nothing
 end
 
+function draw_sync_lines!(draw_list, state::AppState, rt::GuiRuntime, origin::CImGui.ImVec2,
+                          cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+    state.sync_export || return nothing
+    col_sync = col_u32(RGB(0.15, 0.85, 0.95), 0.95f0)
+    h = Float64(rt.img_h)
+    labels = ("xmin", "xmax")
+    for i in 1:2
+        x = state.sync_x_img[i]
+        p_top = image_to_screen(SVector(x, 0.0), origin, cam_offset, cam_zoom)
+        p_bot = image_to_screen(SVector(x, h), origin, cam_offset, cam_zoom)
+        CImGui.AddLine(draw_list, p_top, p_bot, col_sync, 2.5f0)
+        CImGui.AddText(draw_list, CImGui.ImVec2(p_top.x + 4.0f0, p_top.y + 4.0f0), col_sync, labels[i])
+    end
+    return nothing
+end
+
 function find_closest_screen_point(pts, mouse_pos::CImGui.ImVec2, origin::CImGui.ImVec2,
                                    cam_offset::SVector{2, Float64}, cam_zoom::Float64, thresh_px::Float64)
     best_idx = -1
@@ -366,11 +397,28 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
                 rt.dragged_target = :scale
                 rt.dragged_index = idx
             else
-                cd = state.all_curves[state.edited_curve_id]
-                idx = find_closest_screen_point(control_points(cd.curve), mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
-                if idx != -1
-                    rt.dragged_target = :curve
-                    rt.dragged_index = idx
+                sync_idx = -1
+                if state.sync_export
+                    best_dx = effective_pick
+                    for i in 1:2
+                        sx = image_to_screen(SVector(state.sync_x_img[i], 0.0), origin, state.cam_offset, state.cam_zoom).x
+                        dx = abs(Float64(mouse_pos.x - sx))
+                        if dx < best_dx
+                            best_dx = dx
+                            sync_idx = i
+                        end
+                    end
+                end
+                if sync_idx != -1
+                    rt.dragged_target = :sync_line
+                    rt.dragged_index = sync_idx
+                else
+                    cd = state.all_curves[state.edited_curve_id]
+                    idx = find_closest_screen_point(control_points(cd.curve), mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
+                    if idx != -1
+                        rt.dragged_target = :curve
+                        rt.dragged_index = idx
+                    end
                 end
             end
         end
@@ -394,9 +442,21 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
         img_pos = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
         if rt.dragged_target == :scale
             state.scale_rect[rt.dragged_index] = SVector{2, Float32}(img_pos[1], img_pos[2])
+            state.sync_export && _sync_export_ui!(state, rt)
+        elseif rt.dragged_target == :sync_line
+            lo, hi = overlap_x_bounds(state.all_curves)
+            if lo <= hi
+                if rt.dragged_index == 1
+                    state.sync_x_img[1] = clamp(img_pos[1], lo, state.sync_x_img[2])
+                else
+                    state.sync_x_img[2] = clamp(img_pos[1], state.sync_x_img[1], hi)
+                end
+                _sync_export_ui!(state, rt)
+            end
         elseif rt.dragged_target == :curve
             cd = state.all_curves[state.edited_curve_id]
             move!(cd, rt.dragged_index, img_pos)
+            state.sync_export && _sync_export_ui!(state, rt)
         end
     elseif !CImGui.IsMouseDown(CImGui.ImGuiMouseButton_Left)
         rt.dragged_target = :none
@@ -409,6 +469,7 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     end
     draw_curve!(draw_list, state.all_curves[state.edited_curve_id], rt, origin, state.cam_offset, state.cam_zoom; is_active = true)
     draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
+    draw_sync_lines!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
     help_text = "Keys: 'a' add | 'd' delete | 's' sharp | 'b' invert bg  |  Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image"
     txt_sz = CImGui.CalcTextSize(help_text)
@@ -444,6 +505,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
         CImGui.PushItemWidth(110.0f0)
         if CImGui.InputDouble(scale_labels[i], rt.scale_refs[i], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
             state.plot_range[i] = Float64(rt.scale_refs[i][])
+            state.sync_export && _sync_export_ui!(state, rt)
             state.status_text = "$(scale_labels[i]) set to $(state.plot_range[i])"
         end
         CImGui.PopItemWidth()
@@ -452,6 +514,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     logx_ref = Ref(state.scale_type[1] == :log)
     if CImGui.Checkbox("Log X", logx_ref)
         state.scale_type[1] = logx_ref[] ? :log : :linear
+        state.sync_export && _sync_export_ui!(state, rt)
     end
     CImGui.SameLine()
     logy_ref = Ref(state.scale_type[2] == :log)
@@ -615,24 +678,70 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     CImGui.PopItemWidth()
 
     CImGui.SameLine()
-    horiz_ref = Ref(state.export_horizontal)
-    if CImGui.Checkbox("Sample in X", horiz_ref)
-        state.export_horizontal = horiz_ref[]
+    sync_ref = Ref(state.sync_export)
+    if CImGui.Checkbox("Sync X", sync_ref)
+        state.sync_export = sync_ref[]
+        if state.sync_export
+            lo, hi = overlap_x_bounds(state.all_curves)
+            state.sync_x_img[1] = lo
+            state.sync_x_img[2] = hi
+            _sync_export_ui!(state, rt)
+        end
     end
 
-    CImGui.Spacing()
+    if !state.sync_export
+        CImGui.SameLine()
+        horiz_ref = Ref(state.export_horizontal)
+        if CImGui.Checkbox("Sample in X", horiz_ref)
+            state.export_horizontal = horiz_ref[]
+        end
+    end
+
+    if state.sync_export
+        CImGui.Spacing()
+        lo, hi = overlap_x_bounds(state.all_curves)
+        CImGui.PushItemWidth(100.0f0)
+        if CImGui.InputDouble("xmin", rt.sync_refs[1], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            x_img = out_x_to_img_x(rt.sync_refs[1][], state.scale_rect, state.plot_range, state.scale_type[1])
+            state.sync_x_img[1] = clamp(x_img, lo, state.sync_x_img[2])
+            _sync_export_ui!(state, rt)
+        end
+        CImGui.PopItemWidth()
+        CImGui.SameLine()
+        CImGui.PushItemWidth(100.0f0)
+        if CImGui.InputDouble("xmax", rt.sync_refs[2], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            x_img = out_x_to_img_x(rt.sync_refs[2][], state.scale_rect, state.plot_range, state.scale_type[1])
+            state.sync_x_img[2] = clamp(x_img, state.sync_x_img[1], hi)
+            _sync_export_ui!(state, rt)
+        end
+        CImGui.PopItemWidth()
+        CImGui.SameLine()
+    else
+        CImGui.Spacing()
+    end
+
     btn_w = 110.0f0
-    box_w = CImGui.GetContentRegionAvail().x
-    if box_w > btn_w
-        CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - btn_w) * 0.5f0)
+    if !state.sync_export
+        box_w = CImGui.GetContentRegionAvail().x
+        if box_w > btn_w
+            CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - btn_w) * 0.5f0)
+        end
     end
     if CImGui.Button("Export", CImGui.ImVec2(btn_w, 0.0f0))
         try
+            sync_arg = state.sync_export ? (state.sync_x_img[1], state.sync_x_img[2]) : nothing
+            if state.sync_export
+                lo, hi = overlap_x_bounds(state.all_curves)
+                if lo >= hi
+                    error("Curves have no overlapping X interval")
+                end
+            end
             export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
                           N = state.num_export,
                           format = state.export_format,
                           export_folder = state.export_folder,
-                          sample_horizontal = state.export_horizontal)
+                          sample_horizontal = state.export_horizontal,
+                          sync_x = sync_arg)
             dest = isnothing(state.export_folder) ? pwd() : state.export_folder
             state.status_text = "Exported $(length(state.all_curves)) curve(s) to $dest"
         catch e
@@ -654,7 +763,7 @@ end
 function main(;
         num_colors = 32,
         sidebar_width = 260.0f0,
-        bottombar_height = 118.0f0,
+        bottombar_height = 124.0f0,
         PICK_THRESHOLD = 12.0,
         number_of_fine_points = 1000,
         window_size = (1150, 780),
@@ -727,7 +836,7 @@ function main(;
             end
             CImGui.EndChild()
 
-            bottom_box_w = min(canvas_w, 560.0f0)
+            bottom_box_w = min(canvas_w, 600.0f0)
             CImGui.SetCursorPosX(CImGui.GetCursorPosX() + max(0.0f0, (canvas_w - bottom_box_w) * 0.5f0))
             if CImGui.BeginChild("##BottomPane", CImGui.ImVec2(bottom_box_w, bottombar_height), true)
                 render_bottombar!(state, rt)

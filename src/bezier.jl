@@ -180,36 +180,39 @@ function sample_cubic_bezier_curve(control_points::Vector{PT}; samples = 100, lu
 end
 
 
-function sample_cubic_bezier_curve_horizontally(control_points::Vector{PT}; samples = 100, lut_samples =20) where PT
+function sample_cubic_bezier_at_x(control_points::Vector{PT}, xs::AbstractVector; lut_samples = 20) where PT
+    LUT = create_horizontal_lut(control_points; samples_per_segment = lut_samples)
+    T = eltype(first(control_points))
+    PTS = Vector{SVector{2, T}}(undef, length(xs))
+    n_lut = length(LUT.xval)
+    for (i, xi) in enumerate(xs)
+        if xi <= LUT.xval[1]
+            PTS[i] = SVector{2, T}(first(control_points))
+            continue
+        elseif xi >= LUT.xval[end]
+            PTS[i] = SVector{2, T}(last(control_points))
+            continue
+        end
+        id_hi = findfirst(x -> x >= xi, LUT.xval)
+        id_hi = isnothing(id_hi) ? n_lut : max(2, id_hi)
+        id_lo = id_hi - 1
+        xhi, xlo = LUT.xval[id_hi], LUT.xval[id_lo]
+        u = xhi == xlo ? zero(T) : (xi - xlo) / (xhi - xlo)
+        t = LUT.tval[id_lo] * (1 - u) + LUT.tval[id_hi] * u
+        seg = LUT.index[id_hi]
+        id_pt = 3 * (seg - 1) + 1
+        P0, P1, P2, P3 = control_points[id_pt], control_points[id_pt+1], control_points[id_pt+2], control_points[id_pt+3]
+        PTS[i] = SVector{2, T}(cubic_bezier_point(t, P0, P1, P2, P3))
+    end
+    return PTS
+end
 
-    LUT =  create_horizontal_lut(control_points; samples_per_segment = lut_samples)
+function sample_cubic_bezier_curve_horizontally(control_points::Vector{PT}; samples = 100, lut_samples = 20) where PT
+    @assert samples >= 2 "At least 2 samples are needed!"
     xfirst = first(control_points)[1]
     xlast = last(control_points)[1]
-
-    xrange = LinRange(xfirst, xlast, samples) 
-
-    PTS = [first(control_points)]
-    @assert samples >= 2 "At least 2 samples are needed!"
-    
-    for i in 2:samples-1
-        xi = xrange[i]
-        
-        id_hi = findfirst(x -> x > xi, LUT.xval)
-        id_lo = id_hi-1
-        
-        xhi, xlo = LUT.xval[id_hi], LUT.xval[id_lo] #bracketing interval
-        
-        u = (xi - xlo)/ (xhi - xlo) 
-        t = LUT.tval[id_lo] * (1-u) + LUT.tval[id_hi] * u
-        
-        seg = LUT.index[id_hi] 
-        id_pt = 3 * (seg-1)+ 1
-        
-        P0, P1, P2, P3 = control_points[id_pt], control_points[id_pt+1], control_points[id_pt+2], control_points[id_pt+3]
-        push!(PTS, cubic_bezier_point(t, P0, P1, P2, P3))
-    end
-    push!(PTS, last(control_points))
-
+    xrange = LinRange(xfirst, xlast, samples)
+    return sample_cubic_bezier_at_x(control_points, xrange; lut_samples)
 end
 
 

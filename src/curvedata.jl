@@ -175,6 +175,30 @@ function sample_curve(c::InterpolationCurve; samples = 1000, arclen = false, lut
     end
 end
 
+"""
+    sample_curve_at_x(c::AbstractCurve, xs::AbstractVector; lut_samples = 20)
+
+Sample `c` at the exact X coordinates in `xs`.
+"""
+function sample_curve_at_x(c::CubicBezierCurve, xs::AbstractVector; lut_samples = 20)
+    return sample_cubic_bezier_at_x(c.points, xs; lut_samples)
+end
+
+function sample_curve_at_x(c::InterpolationCurve{T}, xs::AbstractVector; lut_samples = 20) where {T}
+    return [SVector{2, T}(T(x), T(c.itp(x))) for x in xs]
+end
+
+"""
+    curve_x_bounds(c::AbstractCurve) -> Tuple{Float64, Float64}
+
+Return `(xmin, xmax)` of the curve's X span in image coordinates.
+"""
+function curve_x_bounds(c::AbstractCurve)
+    pts = control_points(c)
+    x1, x2 = Float64(first(pts)[1]), Float64(last(pts)[1])
+    return x1 <= x2 ? (x1, x2) : (x2, x1)
+end
+
 function find_closest_point_to_position(c::AbstractCurve, pos; thresh::Union{Nothing, Real} = nothing)
     pts = control_points(c)
     idx = -1
@@ -251,6 +275,21 @@ eval_curve!(buffer::AbstractVector{SVector{2, F}}, CD::CurveData) where {F<:Abst
 eval_curve(CD::CurveData; samples = 1000) = eval_curve(CD.curve; samples)
 sample_curve(CD::CurveData; samples = 1000, arclen = false, lut_samples = 100) =
     sample_curve(CD.curve; samples, arclen, lut_samples)
+sample_curve_at_x(CD::CurveData, xs::AbstractVector; lut_samples = 20) =
+    sample_curve_at_x(CD.curve, xs; lut_samples)
+curve_x_bounds(CD::CurveData) = curve_x_bounds(CD.curve)
+
+function overlap_x_bounds(curves::AbstractVector)
+    isempty(curves) && return (0.0, 0.0)
+    lo = -Inf
+    hi = Inf
+    for cd in curves
+        cmin, cmax = curve_x_bounds(cd)
+        lo = max(lo, cmin)
+        hi = min(hi, cmax)
+    end
+    return (lo, hi)
+end
 find_closest_point_to_position(CD::CurveData, pos; thresh::Union{Nothing, Real} = nothing) =
     find_closest_point_to_position(CD.curve, pos; thresh)
 

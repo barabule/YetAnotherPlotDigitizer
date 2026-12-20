@@ -92,8 +92,54 @@ end
         scale_rect = YAPD.default_scale_markers((100, 100))
         YAPD.export_curves([cd], scale_rect, [0.0, 1.0, 0.0, 1.0], [:linear, :linear];
                            N = 10, format = :csv, export_folder = dir)
-        @test isfile(joinpath(dir, "out_curve.csv"))
+        export_curves_test_ok = isfile(joinpath(dir, "out_curve.csv"))
+        @test export_curves_test_ok
     end
+
+    # Synced X export & bounds
+    cd1 = YAPD.CurveData((0.0, 10.0, 0.0, 10.0), "Curve 1", RGB(1.0, 0.0, 0.0); itp = :bezier)
+    cd2 = YAPD.CurveData((2.0, 8.0, 0.0, 10.0), "Curve  2", RGB(0.0, 0.0, 1.0); itp = :linear)
+    lo, hi = YAPD.overlap_x_bounds([cd1, cd2])
+    c1_min, c1_max = YAPD.curve_x_bounds(cd1)
+    c2_min, c2_max = YAPD.curve_x_bounds(cd2)
+    @test lo == max(c1_min, c2_min)
+    @test hi == min(c1_max, c2_max)
+    @test lo < hi
+
+    mktempdir() do dir
+        scale_rect = [SVector(0.0f0, 0.0f0), SVector(10.0f0, 0.0f0), SVector(5.0f0, 0.0f0), SVector(5.0f0, 10.0f0)]
+        YAPD.export_curves([cd1, cd2], scale_rect, [0.0, 100.0, 0.0, 10.0], [:linear, :linear];
+                           N = 15, format = :csv, export_folder = dir, sync_x = (lo + 0.5, hi - 0.5))
+        csv_fn = joinpath(dir, "exported_curves.csv")
+        @test isfile(csv_fn)
+        lines = readlines(csv_fn)
+        @test length(lines) == 16
+        @test split(lines[1], ',') == ["X", "Curve 1", "Curve  2"]
+        @test length(split(lines[2], ',')) == 3
+
+        # Space / tab delimited normalize whitespace in header names
+        YAPD.export_curves([cd1, cd2], scale_rect, [0.0, 100.0, 0.0, 10.0], [:linear, :linear];
+                           N = 10, format = :space, export_folder = dir, sync_x = (lo + 0.5, hi - 0.5))
+        txt_fn = joinpath(dir, "exported_curves.txt")
+        @test isfile(txt_fn)
+        tlines = readlines(txt_fn)
+        @test length(tlines) == 11
+        @test split(tlines[1], ' ') == ["X", "Curve_1", "Curve_2"]
+        @test length(split(tlines[2], ' ')) == 3
+    end
+
+    # Round-trip img_x <-> out_x (linear and log)
+    sr = [SVector(10.0f0, 0.0f0), SVector(110.0f0, 0.0f0), SVector(0.0f0, 0.0f0), SVector(0.0f0, 100.0f0)]
+    @test YAPD.img_x_to_out_x(60.0, sr, [0.0, 50.0, 0.0, 1.0], :linear) ≈ 25.0
+    @test YAPD.out_x_to_img_x(25.0, sr, [0.0, 50.0, 0.0, 1.0], :linear) ≈ 60.0
+    @test YAPD.img_x_to_out_x(60.0, sr, [1.0, 100.0, 1.0, 10.0], :log) ≈ 10.0
+    @test YAPD.out_x_to_img_x(10.0, sr, [1.0, 100.0, 1.0, 10.0], :log) ≈ 60.0
+
+    # Default scale markers: top of image (smaller y_img) maps to larger output Y
+    def_sr = YAPD.default_scale_markers((100, 100))
+    src = (def_sr[1][1], def_sr[2][1], def_sr[3][2], def_sr[4][2])
+    top_vs_bot = YAPD.transform_pts([SVector(50.0, 20.0), SVector(50.0, 80.0)], src, [0.0, 1.0, 0.0, 1.0], [:linear, :linear])
+    @test top_vs_bot[1, 2] > top_vs_bot[2, 2]
 end
 
 @testset "AppState" begin
