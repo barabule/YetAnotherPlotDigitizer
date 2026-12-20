@@ -97,6 +97,11 @@ end
     @test length(st.scale_rect) == 4
     @test st.cam_zoom == 1.0
     @test st.edited_curve_id == 1
+
+    rgba, w, h = YAPD.to_rgba_bytes(img)
+    @test size(rgba) == (4, 480, 640)
+    @test eltype(rgba) === UInt8
+    @test w == 480 && h == 640
 end
 
 @testset "Allocation-free eval_curve! & in-place move!" begin

@@ -1,918 +1,607 @@
+# SPDX-License-Identifier: MIT
 
 function (@main)(ARGS)
     main()
 end
 
-function main(;
-        num_colors = 32,
-        color_btn_height = 30,
-        num_color_cols = 4,
-        sidebar_width = 200,
-        bottombar_height = 100,
-        PICK_THRESHOLD = 20,
-        MARKER_SIZE = 25,
-        SCALE_MARKER_SIZE = 12,
-        number_of_fine_points = 1000,
-        scale_lines_thickness = 4.0,
-        )
+mutable struct GuiRuntime
+    tex_ref::Union{Nothing, CImGui.lib.ImTextureRef}
+    img_w::Int
+    img_h::Int
+    needs_fit::Bool
+    drop_registered::Bool
+    pending_drop::Union{Nothing, String}
+    dragged_target::Symbol # :none, :scale, :curve
+    dragged_index::Int
+    eval_buf::Vector{SVector{2, Float32}}
+    screen_buf::Vector{CImGui.ImVec2}
+    name_buf::Vector{UInt8}
+    last_curve_id::Int
+    export_num_ref::Ref{Cint}
+    scale_refs::Vector{Ref{Cdouble}}
+    color_buf::Vector{Cfloat}
+end
 
-    #######GLOBALS###########################
-    
-    ###markers for the scaling range selection
-    # a RingBarMarker with a vertical bar 
-    RingBarMarker = BezierPath([
-            MoveTo(Point(1, 0)),
-            EllipticalArc(Point(0, 0), 1, 1, 0, 0, 2pi),
-            MoveTo(Point(0.5, 0.0)),
-            EllipticalArc(Point(0, 0), 0.5, 0.5, 0, 0, -2pi),
-            ClosePath(),
-            MoveTo(0.1, 2.5),
-            LineTo(-0.1, 2.5),
-            LineTo(-0.1, -2.5),
-            LineTo(0.1, -2.5),
-            ClosePath(),
-                    ])
-
-
-    HollowCircleMarker = BezierPath([
-        MoveTo(Point(0.5, 0)),
-        EllipticalArc(Point(0, 0), 0.5, 0.5, 0, 0, 2pi),
-        MoveTo(Point(0.35, 0.0)),
-        EllipticalArc(Point(0, 0), 0.35, 0.35, 0, 0, -2pi),
-        ClosePath(),
-    ])
-
-
-    HollowDiamondMarker = BezierPath([
-        MoveTo(Point(0.5, 0)),
-        LineTo(0, 0.5),
-        LineTo(-0.5, 0),
-        LineTo(0, -0.5),
-        LineTo(0.5, 0),
-        MoveTo(0.35, 0),
-        LineTo(0, -0.35),
-        LineTo(-0.35, 0),
-        LineTo(0, 0.35),
-        LineTo(0.35, 0),
-        ClosePath()
-    ])
-
-
-    cmap = distinguishable_colors(num_colors, rand(RGB))
-
-    PZ=  zero(Point2f)
-    
-    is_colorgrid_visible = Observable(false)
-    assets_folder = joinpath(dirname(@__DIR__), "assets")
-    
-    init_img = try
-        fn = joinpath(assets_folder, "example_raster_plot.jpg")
-        # @info fn
-        rotr90(load(fn))
-    catch
-        fill(RGB(0.1, 0.1, 0.1), 640, 480)
-    end
-
-    BigDataStore = Dict{Symbol, Any}(
-                    # general
-                    :cmap => cmap,#color map for curves
-                    #img
-                    :ref_img => Observable{Any}(init_img),
-                    #scaling
-                    :scale_rect => Observable([PZ, PZ, PZ, PZ]), #scaling range markers
-                    :scale_type => Observable([:linear, :linear]),
-                    :plot_range => Observable([0.0, 1.0, 0.0, 1.0]), #x1,x2,y1,y2 scaling ranges
-                    :freeze_scale => nothing, #observable to indicate if the scale markers can be moved
-                    #plottin'
-                    :marker_handles => HollowCircleMarker,
-                    :marker_smooth => HollowCircleMarker,
-                    :marker_sharp => HollowDiamondMarker,
-                    :color_handles => :grey,
-                    :color_smooth => :red,
-                    :color_sharp => :red,
-                    :size_control_points => MARKER_SIZE,
-                    :size_handles => 0.8 * MARKER_SIZE,
-                    :ax => nothing, #holds the plot axis
-                    :curve_controls => nothing, #stuff that needs to change to reflect the current curve
-                    #export
-                    :num_export => Observable(100), #how many points per curve to export
-                    :export_horizontal => nothing, #export curves sampled horizontally
-                    :export_folder => nothing, 
-                    #curve data
-                    :edited_curve_id => Observable(1), #id of the current curve
-                    :current_curve => nothing, #control for current curve
-                    :other_curve_plots => [], #holds the plot objects for other curves than the current
-                    :ALL_CURVES => [], #holds all curve data
-                    :number_of_fine_points => number_of_fine_points, #no of points to plot for fine curves
-
-    ) #holds everything
-    
-
-
-
-    reset_marker_positions!(size(BigDataStore[:ref_img][]), BigDataStore[:scale_rect]) #set to default positions
-
-    BBOX = lift(BigDataStore[:scale_rect]) do rect
-        X1, X2, Y1, Y2 = rect
-        (X1[1], X2[1], Y1[2], Y2[2])
-    end
-    CDinit = CurveData(BBOX[], "Curve 1", first(cmap))
-
-    BigDataStore[:current_curve] = Observable{CurveData}(CDinit)
-    BigDataStore[:ALL_CURVES] = CurveData[CDinit]
-
-
-    # Variables to store the state during a drag operation
-    dragged_index = -1 #index to the closest vertex
-    target_observable = nothing # ctrl_scatter or scal
-
-    status_text = Observable("Status")
-
-    #######LAYOUT#######################################################################################################
-
-
-    fig = Figure(size = (800, 600))
-    
-    ax_img = Axis(fig[1,1], aspect = DataAspect(), tellheight=  false, tellwidth = false)
-    deregister_interaction!(ax_img, :rectanglezoom) #just gets in the way when dragging
-    BigDataStore[:ax] = ax_img
-    
-    SIDEBAR = GridLayout(fig[1,2], width = sidebar_width, tellheight = false)
-
-    SCALE_GL = GridLayout(SIDEBAR[1,1], width = sidebar_width) #range scaling
-    ALL_CURVES_GL = GridLayout(SIDEBAR[2,1], width = sidebar_width) #menu to select the current curve
-    CURRENT_CURVE_GL = GridLayout(SIDEBAR[3,1], width = sidebar_width) #holds settings for the current curve
-    
-    CC_COLOR_GL = GridLayout(SIDEBAR[4, 1]) #shows a grid of colors
-    empty_layout = GridLayout()
-    color_option_grid = GridLayout()
-    HIDDEN_GL = GridLayout(bbox = (-200, -100, 0, 100)) #used to swap the color buttons when "hidden"
-    
-    CURVE_TYPE_GL = GridLayout(SIDEBAR[5,1]) # menu to select interpolation type
-
-
-    BOTTOMBAR = GridLayout(fig[2,1], tellwidth =false, height = bottombar_height)#other stuff?
-
-    
-    label_help = Label(fig, "Press \"a\" to add a segment, \"d\" to delete one, 's' to toggle sharp." *
-                            "\nZoom with scrollwheel, pan with RMB, reset zoom with CTRL+LMB" *
-                            "\nDrag and drop an image file to load it.",
-                    fontsize= 16,
-                    font = :italic,
-                    color = :grey40,
-                    halign =:center,
-                    valign = :top,
-                    padding = (10, 0, 0, 10),
-                    tellwidth = false,
-                    )
-    label_status = Label(fig, text = status_text)
-    fig[0,:] = label_help
-    fig[-1, :] = label_status
-    
-    #################### SCALE / GLOBAL ################################################################################
-
-    cb_freeze_scale = Checkbox(fig, checked =false)
-    BigDataStore[:freeze_scale] = cb_freeze_scale.checked
-    tbscale = [Textbox(fig, width = sidebar_width/3, validator = Float64, 
-                            placeholder = "$(BigDataStore[:plot_range][][i])") for i in 1:4]
-    cblogx = Checkbox(fig, checked=false)
-    cblogy = Checkbox(fig, checked=false)
-    SCALE_GL[1,1] = Label(fig, "Scale")
-    SCALE_GL[2,1] = vgrid!(
-                    hgrid!(Label(fig, "Freeze scale markers"), cb_freeze_scale),
-                    hgrid!(Label(fig, "X1:"), tbscale[1]),
-                    hgrid!(Label(fig, "X2:"), tbscale[2]),
-                    hgrid!(Label(fig, "log"), cblogx),
-                    hgrid!(Label(fig, "Y1:"), tbscale[3]),
-                    hgrid!(Label(fig, "Y2:"), tbscale[4]),
-                    hgrid!(Label(fig, "log"), cblogy),
-                                )
-
-    
-    #############ALL CURVES#############################################################################################
-
-    menu_curves = Menu(fig, options = [(CDinit.name, BigDataStore[:edited_curve_id][])],
-                        default = CDinit.name, 
-                        width = 0.5 * sidebar_width
-                        )
-
-    ALL_CURVES_GL[1, 1] = vgrid!(
-                        hgrid!(Label(fig, "Curve: "), menu_curves),
-                                )
-
-
-    push!(BigDataStore, :curves_menu => menu_curves)
-    #################CURVE##############################################################################################
-
-    tb_curve_name = Textbox(fig, placeholder = CDinit.name, width = 0.7 * sidebar_width)
-
-    btn_add_curve = Button(fig, label = "Add")
-    btn_rem_curve = Button(fig, label = "Rem")
-    label_curve_name = Label(fig, "Current curve:", width = sidebar_width)
-    CURRENT_CURVE_GL[1, 1] =vgrid!(
-                    label_curve_name,
-                    hgrid!(Label(fig, "Name"), tb_curve_name),
-                    hgrid!(btn_add_curve, btn_rem_curve),
-                    )
-
-    ##############COLOR GRID############################################################################################
-
-    btn_color = Button(fig,
-                        label = "Color",
-                        height = color_btn_height,
-                        )
-
-    edited_curve_color = lift(BigDataStore[:current_curve]) do CD
-        CD.color
-    end
-
-    CURRENT_CURVE_GL[2,1] = hgrid!(btn_color, 
-                        Box(fig, color = edited_curve_color, width = 0.4 * sidebar_width))
-    CC_COLOR_GL[1,1] = empty_layout
-
-    HIDDEN_GL[1,1] = color_option_grid
-    populate_color_chooser(fig,
-                      color_option_grid, 
-                      BigDataStore[:cmap], 
-                      BigDataStore[:current_curve], 
-                      is_colorgrid_visible; 
-                      btn_height = color_btn_height,
-                      num_color_cols,
-                      btn_width = 0.7*(sidebar_width / num_color_cols),
-                      )
-
-
-    ####################    CURVE TYPE     #############################################################################
-
-    menu_curve_type = Menu(fig, options = zip(InterpolationTypeNames, InterpolationTypeList),
-                            default = "Bezier")
-
-    CURVE_TYPE_GL[1,1] = vgrid!(
-                    hgrid!( Label(fig, "Curve type "), menu_curve_type)
+function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
+    name_buf = zeros(UInt8, 128)
+    _sync_name_buf!(name_buf, state.all_curves[state.edited_curve_id].name)
+    c = RGB{Float32}(state.all_curves[state.edited_curve_id].color)
+    return GuiRuntime(
+        nothing,
+        size(state.ref_img, 2),
+        size(state.ref_img, 1),
+        true,
+        false,
+        nothing,
+        :none,
+        0,
+        Vector{SVector{2, Float32}}(undef, num_eval_points),
+        Vector{CImGui.ImVec2}(undef, num_eval_points),
+        name_buf,
+        state.edited_curve_id,
+        Ref{Cint}(state.num_export),
+        [Ref{Cdouble}(v) for v in state.plot_range],
+        Cfloat[c.r, c.g, c.b],
     )
+end
 
+function _sync_name_buf!(buf::Vector{UInt8}, s::AbstractString)
+    fill!(buf, 0x00)
+    bytes = codeunits(s)
+    n = min(length(bytes), length(buf) - 1)
+    copyto!(buf, 1, bytes, 1, n)
+    return buf
+end
 
+function _read_name_buf(buf::Vector{UInt8})
+    z = findfirst(iszero, buf)
+    n = isnothing(z) ? length(buf) : z - 1
+    return String(buf[1:n])
+end
 
+function col_u32(c::Color, alpha::Float32 = 1.0f0)
+    rgb = RGB{Float32}(c)
+    return CImGui.ColorConvertFloat4ToU32(CImGui.ImVec4(rgb.r, rgb.g, rgb.b, alpha))
+end
 
-    ####################    PLOTS     ##################################################################################
-
-    
-    #BG Image
-    img_plot = image!(ax_img, BigDataStore[:ref_img])
-    #SCALE MARKERS
-    xmarkers = lift(BigDataStore[:scale_rect]) do rect
-        p1, p2 = rect[1], rect[2]
-        return [p1[1], p2[1]]
+function to_rgba_bytes(img)
+    h, w = size(img, 1), size(img, 2)
+    out = Array{UInt8, 3}(undef, 4, w, h)
+    @inbounds for y in 1:h, x in 1:w
+        px = RGBA{Float32}(img[y, x])
+        out[1, x, y] = round(UInt8, clamp(px.r, 0.0f0, 1.0f0) * 255.0f0)
+        out[2, x, y] = round(UInt8, clamp(px.g, 0.0f0, 1.0f0) * 255.0f0)
+        out[3, x, y] = round(UInt8, clamp(px.b, 0.0f0, 1.0f0) * 255.0f0)
+        out[4, x, y] = round(UInt8, clamp(px.alpha, 0.0f0, 1.0f0) * 255.0f0)
     end
-    ymarkers = lift(BigDataStore[:scale_rect]) do rect
-        p3, p4 = rect[3], rect[4]
-        return [p3[2], p4[2]]
+    return out, w, h
+end
+
+function upload_image_texture!(rt::GuiRuntime, img)
+    rgba, w, h = to_rgba_bytes(img)
+    if !isnothing(rt.tex_ref)
+        CImGui.destroy_image_texture(rt.tex_ref)
     end
-    vlines!(ax_img, xmarkers, color = :red, alpha = 0.7, linestyle = :dash, linewidth = scale_lines_thickness)
-    hlines!(ax_img, ymarkers, color= :green, alpha = 0.7, linestyle = :dash, linewidth = scale_lines_thickness)
-    scaling_pts = (scatter!(ax_img, BigDataStore[:scale_rect], color = [:red, :red, :green, :green], 
-                                marker = RingBarMarker,
-                                markersize = SCALE_MARKER_SIZE,
-                                rotation = [0, 0, pi/2, pi/2], 
-                                strokecolor = :black,
-                                strokewidth =1,),
+    tex = CImGui.create_image_texture(w, h)
+    CImGui.update_image_texture(tex, rgba, w, h)
+    rt.tex_ref = tex
+    rt.img_w = w
+    rt.img_h = h
+    rt.needs_fit = true
+    return nothing
+end
 
-    text!(ax_img, BigDataStore[:scale_rect]; text =["X1", "X2", "Y1", "Y2"],
-                        color = [:red, :red, :green, :green],
-                        # color = :black,
-                        fontsize = SCALE_MARKER_SIZE,
-                        offset = (SCALE_MARKER_SIZE, SCALE_MARKER_SIZE)
-                        ),
-
-                        
-    )
-    
-    # SMOOTH EDITED CURVE
-    fine_curve_points = lift(BigDataStore[:current_curve]) do CD
-        N = BigDataStore[:number_of_fine_points]
-        eval_curve(CD; samples = N)
+function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
+    if !isfile(path)
+        state.status_text = "File not found: $path"
+        return false
     end
-    
-    
-    edited_curve_fine_plot = lines!(ax_img, fine_curve_points, 
-                                    color = edited_curve_color, 
-                                    linewidth = 0.2 * MARKER_SIZE,
-                                    alpha = 0.6,
-                                    linestyle = :solid)
-                                    #
-
-    
-    # CONTROL CAGE LINES
-    control_points = lift(BigDataStore[:current_curve]) do CD
-        CD.points
+    try
+        img = load(path)
+        state.ref_img = img
+        upload_image_texture!(rt, img)
+        state.scale_rect = default_scale_markers((rt.img_w, rt.img_h))
+        X1, X2, Y1, Y2 = state.scale_rect
+        bbox = (X1[1], X2[1], Y1[2], Y2[2])
+        cd = CurveData(bbox, "Curve 1", first(state.cmap))
+        state.all_curves = CurveData[cd]
+        state.edited_curve_id = 1
+        state.export_folder = dirname(abspath(path))
+        state.status_text = "Loaded $(basename(path)) ($(rt.img_w)x$(rt.img_h))"
+        _sync_curve_ui!(state, rt)
+        return true
+    catch e
+        state.status_text = "Failed to load image: $(sprint(showerror, e))"
+        return false
     end
-    ctrl_lines = lines!(ax_img, control_points, color = (:grey, 0.5), linestyle = :dash)
+end
 
-    ### WORKAROUND
+function _sync_curve_ui!(state::AppState, rt::GuiRuntime)
+    cd = state.all_curves[state.edited_curve_id]
+    _sync_name_buf!(rt.name_buf, cd.name)
+    c = RGB{Float32}(cd.color)
+    rt.color_buf[1] = c.r
+    rt.color_buf[2] = c.g
+    rt.color_buf[3] = c.b
+    rt.last_curve_id = state.edited_curve_id
+    return nothing
+end
 
-    SmoothPoints = lift(BigDataStore[:current_curve]) do CD
-        pts = CD.points
-        ct = CD.curve_type
-        if ct == :bezier
-            idx_main_cp = filter(i -> is_control_point(i), eachindex(pts))
-            idx_smooth = filter(i -> CD.is_smooth[i], eachindex(CD.is_smooth))
-            return pts[idx_main_cp[idx_smooth]]
-        else
-            return pts
-        end
+@inline function image_to_screen(pt, origin::CImGui.ImVec2, cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+    sx = Float32(origin.x + cam_offset[1] + pt[1] * cam_zoom)
+    sy = Float32(origin.y + cam_offset[2] + pt[2] * cam_zoom)
+    return CImGui.ImVec2(sx, sy)
+end
+
+@inline function screen_to_image(s_pt::CImGui.ImVec2, origin::CImGui.ImVec2, cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+    ix = (Float64(s_pt.x) - Float64(origin.x) - cam_offset[1]) / cam_zoom
+    iy = (Float64(s_pt.y) - Float64(origin.y) - cam_offset[2]) / cam_zoom
+    return SVector{2, Float64}(ix, iy)
+end
+
+function fit_image_to_canvas!(state::AppState, rt::GuiRuntime, canvas_size::CImGui.ImVec2)
+    cw, ch = Float64(canvas_size.x), Float64(canvas_size.y)
+    (cw <= 1.0 || ch <= 1.0 || rt.img_w <= 0 || rt.img_h <= 0) && return nothing
+    pad = 0.95
+    zx = (cw * pad) / rt.img_w
+    zy = (ch * pad) / rt.img_h
+    zoom = min(zx, zy)
+    ox = (cw - rt.img_w * zoom) * 0.5
+    oy = (ch - rt.img_h * zoom) * 0.5
+    state.cam_zoom = zoom
+    state.cam_offset = SVector{2, Float64}(ox, oy)
+    rt.needs_fit = false
+    return nothing
+end
+
+function marker_radius_px(rt::GuiRuntime)
+    return max(6.0f0, Float32(hypot(rt.img_w, rt.img_h) / 100.0))
+end
+
+function draw_curve!(draw_list, CD::CurveData, rt::GuiRuntime, origin::CImGui.ImVec2,
+                     cam_offset::SVector{2, Float64}, cam_zoom::Float64;
+                     is_active::Bool = false)
+    eval_curve!(rt.eval_buf, CD)
+    M = length(rt.eval_buf)
+    @inbounds for i in 1:M
+        rt.screen_buf[i] = image_to_screen(rt.eval_buf[i], origin, cam_offset, cam_zoom)
     end
+    line_col = col_u32(CD.color, is_active ? 0.8f0 : 0.55f0)
+    thickness = is_active ? 4.0f0 : 3.0f0
+    CImGui.AddPolyline(draw_list, pointer(rt.screen_buf), M, line_col, thickness, CImGui.ImDrawFlags_None)
 
-    SharpPoints = lift(BigDataStore[:current_curve]) do CD
-        pts = CD.points
-        ct = CD.curve_type
-        if ct == :bezier
-            idx_main_cp = filter(i -> is_control_point(i), eachindex(pts))
-            idx_sharp = filter(i -> !CD.is_smooth[i], eachindex(CD.is_smooth))
-            return pts[idx_main_cp[idx_sharp]]
-        else
-            return Vector{eltype(pts)}()
-        end
-    end
+    is_active || return nothing
 
-    HandlePoints = lift(BigDataStore[:current_curve]) do CD
-        pts = CD.points
-        ct = CD.curve_type
-        if ct == :bezier
-            idx_handle_pts = filter(i -> !is_control_point(i), eachindex(pts))
-            return pts[idx_handle_pts]
-        else
-            return Vector{eltype(pts)}()
-        end
-    end
+    r_cp = marker_radius_px(rt)
+    r_handle = 0.7f0 * r_cp
+    pts = control_points(CD.curve)
+    if is_bezier(CD.curve_type)
+        handle_line_col = col_u32(RGB(0.6, 0.6, 0.6), 0.85f0)
+        handle_col = col_u32(RGB(0.75, 0.75, 0.75), 1.0f0)
+        cp_col = col_u32(RGB(1.0, 0.25, 0.25), 1.0f0)
 
-    scatter!(ax_img, HandlePoints,
-                marker = BigDataStore[:marker_handles],
-                markersize = BigDataStore[:size_handles],
-                color = BigDataStore[:color_handles],
-                strokecolor = :black,
-                strokewidth = 1,
-                )
-
-    scatter!(ax_img, SmoothPoints, 
-                marker = BigDataStore[:marker_smooth],
-                markersize = BigDataStore[:size_control_points],
-                color = BigDataStore[:color_smooth],
-                strokecolor = :black,
-                strokewidth = 1,
-                )
-
-    scatter!(ax_img, SharpPoints,
-                marker = BigDataStore[:marker_sharp],
-                markersize = BigDataStore[:size_control_points],
-                color = BigDataStore[:color_sharp],
-                strokecolor = :black,
-                strokewidth = 1,
-                )
-
-    
-
-    curve_controls = [tb_curve_name, BigDataStore[:current_curve], label_curve_name]
-    BigDataStore[:curve_controls] = curve_controls
-
-    #########    BOTTOM    #############################################################################################
-
-    btn_export = Button(fig, label="Export", width = 50)
-
-    menu_export = Menu(fig, 
-                        options = [("CSV", :csv), 
-                                    ("TAB", :tab),
-                                    ("SPACE", :space),
-                                    ("Semicolon ;", :semicolon),
-                                    ],
-                        default = "CSV",
-                        width = 80,
-                        )
-
-
-    tb_export_num = Textbox(fig, placeholder = "100", validator = Int)
-
-
-    cb_export_horizontal = Checkbox(fig)
-    BigDataStore[:export_horizontal] = cb_export_horizontal.checked
-
-    BOTTOMBAR[1,1] = vgrid!(
-                    hgrid!(Label(fig, "Points to export: "), tb_export_num, Label(fig, "Sample in X"), cb_export_horizontal),
-                    hgrid!(btn_export, menu_export),
-                            )           
-
-
-    ###########    EVENTS    ###########################################################################################
-    on(BigDataStore[:current_curve]) do CD
-        id = BigDataStore[:edited_curve_id][]
-        BigDataStore[:ALL_CURVES][id] = CD
-    end
-
-
-
-
-    on(is_colorgrid_visible) do val
-        if val
-            CC_COLOR_GL[1, 1] = color_option_grid
-            HIDDEN_GL[1,1] = empty_layout
-        else
-            CC_COLOR_GL[1, 1] = empty_layout
-            HIDDEN_GL[1,1] = color_option_grid
-        end
-    end
-
-    on(btn_color.clicks) do _
-        
-        is_colorgrid_visible[] = true
-        
-    end
-
-    
-
-    on(btn_add_curve.clicks) do _
-        
-        #just add a new curve 
-        inext= length(BigDataStore[:ALL_CURVES])+1
-        new_name = "Curve $inext"
-        
-        next_color_id = mod(inext, num_colors) + 1
-        new_color = BigDataStore[:cmap][next_color_id]
-
-        CD = CurveData(BBOX[],new_name, new_color; itp = menu_curve_type.selection[])  
-        
-        push!(BigDataStore[:ALL_CURVES], CD)
-        BigDataStore[:edited_curve_id][] = inext
-        BigDataStore[:current_curve][] = CD
-        rebuild_menu_options!(menu_curves, BigDataStore[:ALL_CURVES])
-        
-        update_current_curve_controls!(BigDataStore, CD)
-        
-        switch_other_curves_plot!(ax_img, BigDataStore[:ALL_CURVES], inext, BigDataStore[:other_curve_plots])
-        
-        status_text[] = "Added new curve $new_name"
-        menu_curves.i_selected[] = BigDataStore[:edited_curve_id][]
-        
-    end
-
-    on(btn_rem_curve.clicks) do _
-        #remove the current curve
-        num_curves = length(BigDataStore[:ALL_CURVES])
-        if num_curves >1
-            id_delete = BigDataStore[:edited_curve_id][]#delete the current curve
-            old_name = BigDataStore[:ALL_CURVES][id_delete].name
-            #problem
-            id_next = lastindex(BigDataStore[:ALL_CURVES]) 
-            BigDataStore[:edited_curve_id][] = id_next#set the current curve to the last in the list
-            BigDataStore[:current_curve][] = BigDataStore[:ALL_CURVES][id_next]
-            deleteat!(BigDataStore[:ALL_CURVES], id_delete[])
-            BigDataStore[:edited_curve_id][] = lastindex(BigDataStore[:ALL_CURVES]) #changed after delete
-            rebuild_menu_options!(menu_curves, BigDataStore[:ALL_CURVES])
-            
-            update_current_curve_controls!(BigDataStore)#we should also update the color etc...
-            switch_other_curves_plot!(ax_img, BigDataStore[:ALL_CURVES], 
-                                BigDataStore[:edited_curve_id][], BigDataStore[:other_curve_plots])
-
-            menu_curves.i_selected[] = BigDataStore[:edited_curve_id][]
-            status_text[] = "Removed curve $old_name"
-        end
-    end
-
-    # TODO proper update - issue with curve_pts
-    on(menu_curves.selection) do s
-        if BigDataStore[:edited_curve_id][] == s || isnothing(s)
-            return nothing
-        end
-        
-        
-        BigDataStore[:edited_curve_id][] = s
-        cdata = BigDataStore[:ALL_CURVES][s]
-        BigDataStore[:current_curve][] = cdata
-
-        update_current_curve_controls!(BigDataStore)
-        switch_other_curves_plot!(ax_img, BigDataStore[:ALL_CURVES], s, BigDataStore[:other_curve_plots])
-
-        menu_curve_type.i_selected[] = ITP_Dict[cdata.curve_type]
-        status_text[] = "Editing curve $(cdata.name)"
-    end
-
-    
-
-    on(tb_curve_name.stored_string) do s
-        id = BigDataStore[:edited_curve_id][]
-        old_name = BigDataStore[:ALL_CURVES][id].name
-        BigDataStore[:current_curve][] = update(BigDataStore[:current_curve][]; name = s)
-        # #also update the menu entry
-        opts = menu_curves.options[]
-        # # @info "opts", opts
-        opts[id] = (s, opts[id][2])
-        menu_curves.options[] = opts
-        menu_curves.i_selected[] = id
-        label_curve_name.text[] = "Current curve: $s"
-        status_text[] = "Changed curve from $old_name to $s"
-        
-    end
-
-    # on(BigDataStore[:current_color]) do c
-        
-    #     # update_curve!(BigDataStore; color= c)
-    # end
-
-    for (i, tb) in enumerate(tbscale)
-        on(tb.stored_string) do s
-            
-            v = parse(Float64, s)
-            BigDataStore[:plot_range][][i] = v
-            #@info "plot range:", BigDataStore[:plot_range][]
-            status_text[] = "plot range: $(BigDataStore[:plot_range][])"
-        end
-    end
-
-    for (i, cb) in enumerate((cblogx, cblogy))
-        on(cb.checked) do val
-            
-            st = val ? :log : :linear
-            BigDataStore[:scale_type][][i] = st
-            axis = cb==cblogx ? "X" : "Y"
-            stext = st==:log ? "logarithmic" : "linear"
-            status_text[] = "Changed $axis scaling to $stext"
-        end
-    end
-
-
-    on(menu_curve_type.selection) do s
-        CD = BigDataStore[:current_curve]
-        CD[] = change_curve_type(CD[], s)
-        
-    end
-
-
-    ##########################     RESET    ############################################################################
-    ## TODO better reset
-    on(events(fig).dropped_files) do files
-        isempty(files) && return nothing
-        
-        f1 = first(files)
-        BigDataStore[:export_folder] = dirname(f1)
-        println(f1)
-        try
-            if Is(FileType.Image, f1) #restrict to just image files
-                BigDataStore[:ref_img][] = rotr90(load(f1))
+        for i in eachindex(pts)
+            p_scr = image_to_screen(pts[i], origin, cam_offset, cam_zoom)
+            if is_control_point(i)
+                if i > 1
+                    h_scr = image_to_screen(pts[i - 1], origin, cam_offset, cam_zoom)
+                    CImGui.AddLine(draw_list, p_scr, h_scr, handle_line_col, 1.5f0)
+                end
+                if i < length(pts)
+                    h_scr = image_to_screen(pts[i + 1], origin, cam_offset, cam_zoom)
+                    CImGui.AddLine(draw_list, p_scr, h_scr, handle_line_col, 1.5f0)
+                end
+                cp_id = div(i - 1, 3) + 1
+                if CD.is_smooth[cp_id]
+                    CImGui.AddCircle(draw_list, p_scr, r_cp, cp_col, 20, 2.2f0)
+                else
+                    CImGui.AddQuad(draw_list,
+                        CImGui.ImVec2(p_scr.x, p_scr.y - r_cp),
+                        CImGui.ImVec2(p_scr.x + r_cp, p_scr.y),
+                        CImGui.ImVec2(p_scr.x, p_scr.y + r_cp),
+                        CImGui.ImVec2(p_scr.x - r_cp, p_scr.y),
+                        cp_col, 2.2f0)
+                end
+            else
+                CImGui.AddCircle(draw_list, p_scr, r_handle, handle_col, 16, 1.8f0)
             end
-            
-        catch e
-            # @info "Probably not an image?"
-            status_text = "Cannot open this file. Probably not an image?"
-            return nothing
         end
-
-        reset_limits!(ax_img) 
-        # #reset most state 
-        if length(BigDataStore[:ALL_CURVES])>=2 #drop all but the 1st curve
-            deleteat!(BigDataStore[:ALL_CURVES], 2:length(BigDataStore[:ALL_CURVES]))
-        end
-        reset_marker_positions!(size(BigDataStore[:ref_img][]), BigDataStore[:scale_rect])
-        # # @info "reset"
-        BigDataStore[:edited_curve_id][] = 1
-        BigDataStore[:current_curve][] = CurveData(BBOX[], "Curve 1", first(cmap)) #this will update the 1st entry in ALLCURVES
-       
-        menu_curve_type.i_selected[] = ITP_Dict[:bezier] #1
-        
-        rebuild_menu_options!(menu_curves, BigDataStore[:ALL_CURVES])
-        update_current_curve_controls!(BigDataStore)
-        switch_other_curves_plot!(ax_img,BigDataStore[:ALL_CURVES], BigDataStore[:edited_curve_id][], BigDataStore[:other_curve_plots])
-        menu_curves.i_selected[] = 1
-        status_text[] = "New image imported!"   
-        # # @info BigDataStore        
-    end
-
-    ####################################################################################################################
-
-    on(tb_export_num.stored_string) do s
-        # n = 10
-        try 
-            n = parse(Int, s)
-            BigDataStore[:num_export][] = max(10, n)
-            status_text[] = "Curve export density = $n points"
-        catch
+    else
+        cp_col = col_u32(RGB(1.0, 0.25, 0.25), 1.0f0)
+        for p in pts
+            p_scr = image_to_screen(p, origin, cam_offset, cam_zoom)
+            CImGui.AddCircle(draw_list, p_scr, r_cp, cp_col, 20, 2.2f0)
         end
     end
+    return nothing
+end
 
-    on(btn_export.clicks) do _
-        N = BigDataStore[:num_export][]
-        format = menu_export.selection[]
-        #check if the are negative numbers when log scale range
-        for i in 1:2
-            if BigDataStore[:scale_type][][i] == :log
-                if BigDataStore[:plot_range][][2i-1] <= 0 || BigDataStore[:plot_range][][2i] <= 0 
-                    status_text[] =  "Cannot export, log scaling needs positive numbers.\n
-                                    Please set the X1, X2, Y1 or Y2 to be positive!"
-                    return nothing
+function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin::CImGui.ImVec2,
+                             cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+    col_x = col_u32(RGB(0.95, 0.2, 0.2), 0.95f0)
+    col_y = col_u32(RGB(0.2, 0.9, 0.25), 0.95f0)
+    r = marker_radius_px(rt)
+    tick = 2.2f0 * r
+    for (i, pt) in enumerate(state.scale_rect)
+        s = image_to_screen(pt, origin, cam_offset, cam_zoom)
+        col = i <= 2 ? col_x : col_y
+        CImGui.AddCircle(draw_list, s, r, col, 20, 2.2f0)
+        if i <= 2
+            CImGui.AddLine(draw_list, CImGui.ImVec2(s.x, s.y - tick), CImGui.ImVec2(s.x, s.y + tick), col, 2.0f0)
+        else
+            CImGui.AddLine(draw_list, CImGui.ImVec2(s.x - tick, s.y), CImGui.ImVec2(s.x + tick, s.y), col, 2.0f0)
+        end
+    end
+    return nothing
+end
+
+function find_closest_screen_point(pts, mouse_pos::CImGui.ImVec2, origin::CImGui.ImVec2,
+                                   cam_offset::SVector{2, Float64}, cam_zoom::Float64, thresh_px::Float64)
+    best_idx = -1
+    best_d2 = thresh_px * thresh_px
+    for i in eachindex(pts)
+        sp = image_to_screen(pts[i], origin, cam_offset, cam_zoom)
+        dx = Float64(sp.x - mouse_pos.x)
+        dy = Float64(sp.y - mouse_pos.y)
+        d2 = dx * dx + dy * dy
+        if d2 < best_d2
+            best_d2 = d2
+            best_idx = i
+        end
+    end
+    return best_idx
+end
+
+function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVec2; pick_thresh_px::Float64 = 12.0)
+    canvas_w = max(avail_size.x, 100.0f0)
+    canvas_h = max(avail_size.y, 100.0f0)
+    canvas_size = CImGui.ImVec2(canvas_w, canvas_h)
+
+    if rt.needs_fit
+        fit_image_to_canvas!(state, rt, canvas_size)
+    end
+
+    origin = CImGui.GetCursorScreenPos()
+    CImGui.InvisibleButton("##canvas", canvas_size,
+        CImGui.ImGuiButtonFlags_MouseButtonLeft | CImGui.ImGuiButtonFlags_MouseButtonRight)
+    is_hovered = CImGui.IsItemHovered()
+
+    draw_list = CImGui.GetWindowDrawList()
+    canvas_max = CImGui.ImVec2(origin.x + canvas_w, origin.y + canvas_h)
+    CImGui.PushClipRect(draw_list, origin, canvas_max, true)
+
+    bg_col = col_u32(RGB(0.12, 0.12, 0.14), 1.0f0)
+    CImGui.AddRectFilled(draw_list, origin, canvas_max, bg_col)
+
+    if !isnothing(rt.tex_ref)
+        p_min = image_to_screen(SVector(0.0, 0.0), origin, state.cam_offset, state.cam_zoom)
+        p_max = image_to_screen(SVector(Float64(rt.img_w), Float64(rt.img_h)), origin, state.cam_offset, state.cam_zoom)
+        CImGui.AddImage(draw_list, rt.tex_ref, p_min, p_max)
+    end
+
+    io = CImGui.GetIO()
+    mouse_pos = CImGui.GetMousePos()
+
+    effective_pick = max(pick_thresh_px, Float64(marker_radius_px(rt)) * 1.25)
+
+    if is_hovered
+        wheel = Float64(unsafe_load(io.MouseWheel))
+        if wheel != 0.0
+            img_before = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
+            factor = wheel > 0 ? 1.12^wheel : (1.0 / 1.12)^(-wheel)
+            new_zoom = clamp(state.cam_zoom * factor, 0.05, 50.0)
+            state.cam_zoom = new_zoom
+            state.cam_offset = SVector{2, Float64}(
+                Float64(mouse_pos.x) - Float64(origin.x) - img_before[1] * new_zoom,
+                Float64(mouse_pos.y) - Float64(origin.y) - img_before[2] * new_zoom,
+            )
+        end
+
+        if CImGui.IsMouseDragging(CImGui.ImGuiMouseButton_Right, 0.0f0)
+            delta = unsafe_load(io.MouseDelta)
+            state.cam_offset = state.cam_offset + SVector{2, Float64}(Float64(delta.x), Float64(delta.y))
+        end
+
+        ctrl_down = unsafe_load(io.KeyCtrl)
+        if ctrl_down && CImGui.IsMouseClicked(CImGui.ImGuiMouseButton_Left)
+            fit_image_to_canvas!(state, rt, canvas_size)
+        elseif CImGui.IsMouseClicked(CImGui.ImGuiMouseButton_Left)
+            idx = state.freeze_scale ? -1 :
+                find_closest_screen_point(state.scale_rect, mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
+            if idx != -1
+                rt.dragged_target = :scale
+                rt.dragged_index = idx
+            else
+                cd = state.all_curves[state.edited_curve_id]
+                idx = find_closest_screen_point(control_points(cd.curve), mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
+                if idx != -1
+                    rt.dragged_target = :curve
+                    rt.dragged_index = idx
                 end
             end
         end
-         
-        export_curves(BigDataStore[:ALL_CURVES], 
-                    BigDataStore[:scale_rect][], 
-                    BigDataStore[:plot_range][], 
-                    BigDataStore[:scale_type][];
-                    N, 
-                    format, 
-                    export_folder = BigDataStore[:export_folder],
-                    sample_horizontal = BigDataStore[:export_horizontal][],
-                    )
-        status_text[] = "Exported files!"
-    end
-######################   MOUSE Interaction   ###########################################################################
-    
-    on(events(ax_img.scene).mousebutton, priority = 20) do event
-        # Only react to left mouse button press
-        if event.button != Mouse.left || event.action != Mouse.press
-            return Consume(false)
-        end
 
-        # @info "triggered mouse press"
-        mousepos = Makie.mouseposition(ax_img.scene)
-        dragged_index = -1
-        target_observable = nothing
-        #manual priority
-
-        #try the scaling pts
-        idx = find_closest_point_to_position(BigDataStore[:scale_rect][], mousepos; 
-                                            PICK_THRESHOLD, 
-                                            area= :square)
-        if idx !=-1 && !BigDataStore[:freeze_scale][] #ignore the scale markers if frozen
-                target_observable = scaling_pts
-                dragged_index = idx
-                return Consume(true)   
+        if !unsafe_load(io.WantTextInput)
+            img_pos = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
+            cd = state.all_curves[state.edited_curve_id]
+            if CImGui.IsKeyPressed(CImGui.ImGuiKey_A, false)
+                state.all_curves[state.edited_curve_id] = add(cd, img_pos)
+            elseif CImGui.IsKeyPressed(CImGui.ImGuiKey_D, false)
+                state.all_curves[state.edited_curve_id] = rem(cd, img_pos)
+            elseif CImGui.IsKeyPressed(CImGui.ImGuiKey_S, false)
+                state.all_curves[state.edited_curve_id] = toggle_sharp(cd, img_pos)
+            end
         end
-        #try the control point curve
-        idx = find_closest_point_to_position(BigDataStore[:current_curve][], mousepos; 
-                                                thresh = PICK_THRESHOLD)
-        idx == -1 && return Consume(false)
-        target_observable = ctrl_lines
-        dragged_index = idx
-        return Consume(true)
     end
 
-    # Interaction for mouse movement (dragging)
-    on(events(ax_img).mouseposition, priority = 10) do mp
-        # if dragged_index != -1 && ispressed(fig, Mouse.left)
-        dragged_index != -1 && ispressed(fig, Mouse.left) || return Consume(false)
-        # Convert mouse position (in pixels) to data coordinates
-        new_data_pos = Makie.mouseposition(ax_img.scene)
-        
-        if target_observable === scaling_pts && !BigDataStore[:freeze_scale][]
-            current_points = BigDataStore[:scale_rect][]
-            current_points[dragged_index[]] = new_data_pos
-            BigDataStore[:scale_rect][] = current_points # Notify the Observable of the change
-            return Consume(true)
+    if rt.dragged_target != :none && CImGui.IsMouseDown(CImGui.ImGuiMouseButton_Left)
+        img_pos = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
+        if rt.dragged_target == :scale
+            state.scale_rect[rt.dragged_index] = SVector{2, Float32}(img_pos[1], img_pos[2])
+        elseif rt.dragged_target == :curve
+            cd = state.all_curves[state.edited_curve_id]
+            move!(cd, rt.dragged_index, img_pos)
         end
-        
-        target_observable == ctrl_lines || return Consume(false)
-        CD = BigDataStore[:current_curve]
-        CD[] = move(CD[], dragged_index, new_data_pos)
-        return Consume(true)   
+    elseif !CImGui.IsMouseDown(CImGui.ImGuiMouseButton_Left)
+        rt.dragged_target = :none
+        rt.dragged_index = 0
     end
 
-    # Interaction for releasing the mouse button
-    on(events(ax_img).mousebutton, priority = 10) do event
-        if event.button == Mouse.left && event.action == Mouse.release
-            # Stop dragging
-            dragged_index = -1
-            cid = BigDataStore[:edited_curve_id][]
-            BigDataStore[:ALL_CURVES][cid] = BigDataStore[:current_curve][]
-        end
-        return Consume(false)
+    for (i, cd) in enumerate(state.all_curves)
+        i == state.edited_curve_id && continue
+        draw_curve!(draw_list, cd, rt, origin, state.cam_offset, state.cam_zoom; is_active = false)
     end
+    draw_curve!(draw_list, state.all_curves[state.edited_curve_id], rt, origin, state.cam_offset, state.cam_zoom; is_active = true)
+    draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
-#################   KEYBOARD   #########################################################################################
-
-    on(events(ax_img).keyboardbutton, priority = 10) do event
-        event.action == Keyboard.press || return Consume(false)
-        is_mouseinside(ax_img.scene) || return Consume(false)
-        if event.key == Keyboard.a # Add point
-            # Check if we have a valid mouse position in data coordinates
-            data_pos = try Makie.mouseposition(ax_img.scene) catch; return Consume(false) end
-
-            CD = BigDataStore[:current_curve]
-            CD[] = add(CD[], data_pos)
-            return Consume(true)
-        end
-
-        if event.key == Keyboard.d # delete closest main segment (removes 3 points from curve)
-            data_pos = try Makie.mouseposition(ax_img.scene) catch; return Consume(false) end
-            
-            CD = BigDataStore[:current_curve]
-            CD[] = rem(CD[], data_pos)
-            
-            return Consume(true)
-        end
-        
-        if event.key == Keyboard.s #toggle is_smooth of the closest CP
-            data_pos = try Makie.mouseposition(ax_img.scene) catch; return Consume(false) end
-            
-            CD = BigDataStore[:current_curve]
-            CD[] = toggle_sharp(CD[], data_pos)
-            return Consume(true)
-        end
-
-        return Consume(false)
-    end
-
-
-    ####################################################################################################################
-    
-    
-    
-
-    return wait(display(fig))
+    CImGui.PopClipRect(draw_list)
+    return nothing
 end
 
+function render_sidebar!(state::AppState, rt::GuiRuntime)
+    if rt.last_curve_id != state.edited_curve_id
+        _sync_curve_ui!(state, rt)
+    end
 
+    CImGui.Text("Scale")
+    CImGui.Separator()
+    freeze_ref = Ref(state.freeze_scale)
+    if CImGui.Checkbox("Freeze scale markers", freeze_ref)
+        state.freeze_scale = freeze_ref[]
+    end
 
+    scale_labels = ("X1", "X2", "Y1", "Y2")
+    for i in 1:4
+        CImGui.PushItemWidth(110.0f0)
+        if CImGui.InputDouble(scale_labels[i], rt.scale_refs[i], 0.0, 0.0, "%.6g", CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+            state.plot_range[i] = Float64(rt.scale_refs[i][])
+            state.status_text = "$(scale_labels[i]) set to $(state.plot_range[i])"
+        end
+        CImGui.PopItemWidth()
+    end
 
+    logx_ref = Ref(state.scale_type[1] == :log)
+    if CImGui.Checkbox("Log X", logx_ref)
+        state.scale_type[1] = logx_ref[] ? :log : :linear
+    end
+    CImGui.SameLine()
+    logy_ref = Ref(state.scale_type[2] == :log)
+    if CImGui.Checkbox("Log Y", logy_ref)
+        state.scale_type[2] = logy_ref[] ? :log : :linear
+    end
 
-# create for each color a button and behavior
-function populate_color_chooser(fig::Figure, grid::GridLayout, 
-                            colormap_entries, 
-                            current_curve::Observable, 
-                            is_open:: Observable;
-                            btn_height = 30,
-                            num_color_cols = 4,
-                            btn_width = 30,
-                            )
-    
+    CImGui.Spacing()
+    CImGui.Text("Curves")
+    CImGui.Separator()
 
-    num_colors = length(colormap_entries)
-    num_rows = ceil(Int, num_colors / num_color_cols)
-    num_matrix = num_rows * num_color_cols
-    entry_matrix = reshape(1:num_matrix, num_rows, num_color_cols)
+    active_cd = state.all_curves[state.edited_curve_id]
+    CImGui.PushItemWidth(-1.0f0)
+    if CImGui.BeginCombo("##curve_select", active_cd.name)
+        for (i, cd) in enumerate(state.all_curves)
+            is_sel = (i == state.edited_curve_id)
+            if CImGui.Selectable("$(cd.name)##curve_$i", is_sel)
+                state.edited_curve_id = i
+                _sync_curve_ui!(state, rt)
+            end
+            is_sel && CImGui.SetItemDefaultFocus()
+        end
+        CImGui.EndCombo()
+    end
+    CImGui.PopItemWidth()
 
-    R = CartesianIndices(entry_matrix)
-    for i in 1:num_colors
-        j, k = Tuple(R[i])
-        entry = colormap_entries[i]
-        # Create a Button for each entry
-        btn = grid[j, k] = Button(fig, 
-            label = "", #no label
-            
-            buttoncolor = entry, 
-            height = btn_height,
-            width = btn_width,
-        )
-        
-        # When a button is clicked, update the selected color and close the dropdown
-        on(btn.clicks) do _
-            # current_color[] = entry
-            current_curve[] = update(current_curve[];color = entry)
-            is_open[] = false
+    if CImGui.Button("Add Curve")
+        X1, X2, Y1, Y2 = state.scale_rect
+        bbox = (X1[1], X2[1], Y1[2], Y2[2])
+        n = length(state.all_curves) + 1
+        col = state.cmap[mod1(n, length(state.cmap))]
+        push!(state.all_curves, CurveData(bbox, "Curve $n", col))
+        state.edited_curve_id = length(state.all_curves)
+        _sync_curve_ui!(state, rt)
+        state.status_text = "Added Curve $n"
+    end
+    CImGui.SameLine()
+    if CImGui.Button("Remove") && length(state.all_curves) > 1
+        removed_name = active_cd.name
+        deleteat!(state.all_curves, state.edited_curve_id)
+        state.edited_curve_id = clamp(state.edited_curve_id, 1, length(state.all_curves))
+        _sync_curve_ui!(state, rt)
+        state.status_text = "Removed $removed_name"
+    end
+
+    CImGui.Spacing()
+    CImGui.Text("Current Curve")
+    CImGui.Separator()
+
+    active_cd = state.all_curves[state.edited_curve_id]
+    CImGui.PushItemWidth(-1.0f0)
+    if CImGui.InputText("##curve_name", pointer(rt.name_buf), length(rt.name_buf), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
+        new_name = _read_name_buf(rt.name_buf)
+        if !isempty(new_name)
+            state.all_curves[state.edited_curve_id] = update(active_cd; name = new_name)
+            state.status_text = "Renamed curve to $new_name"
         end
     end
-    
-    # Ensure the grid is positioned correctly over the main figure
-    rowgap!(grid, 1) # Reduce gap between color rows
-    
-    return
-end
+    CImGui.PopItemWidth()
 
-
-
-
-function find_closest_point_to_position(pts, pos; 
-                                    PICK_THRESHOLD = 20,
-                                    area = :circle, #:circle or :square
-                                    )
-    index = -1
-    dmin = Inf
-
-    if area == :circle
-        dist = (p1, p2) -> norm(p1 .- p2)
-    elseif area ==:square
-        dist = (p1, p2) -> norm(p1 .- p2, Inf)
+    if CImGui.ColorEdit3("Color", pointer(rt.color_buf), CImGui.ImGuiColorEditFlags_NoInputs)
+        new_col = RGB{Float64}(rt.color_buf[1], rt.color_buf[2], rt.color_buf[3])
+        state.all_curves[state.edited_curve_id] = update(state.all_curves[state.edited_curve_id]; color = new_col)
     end
 
-    
-    for (i, pt) in enumerate(pts)
-        d = dist(pt, pos)
-        if d <= PICK_THRESHOLD && d<dmin 
-            dmin = d
-            index = i   
+    active_cd = state.all_curves[state.edited_curve_id]
+    cur_itp_idx = ITP_Dict[active_cd.curve_type]
+    CImGui.PushItemWidth(-1.0f0)
+    if CImGui.BeginCombo("##curve_type", InterpolationTypeNames[cur_itp_idx])
+        for (i, ct_name) in enumerate(InterpolationTypeNames)
+            is_sel = (i == cur_itp_idx)
+            if CImGui.Selectable(ct_name, is_sel)
+                new_ct = InterpolationTypeList[i]
+                state.all_curves[state.edited_curve_id] = change_curve_type(active_cd, new_ct)
+                state.status_text = "Changed curve type to $ct_name"
+            end
+            is_sel && CImGui.SetItemDefaultFocus()
         end
+        CImGui.EndCombo()
     end
-    
-    return index
-end
-
-
-
-
-function update_curve!(D::Dict{Symbol, Any}; name = nothing,
-                        color = nothing,
-                        points = nothing,
-                        is_smooth = nothing,
-                        curve_type = nothing,)
-
-    nt = D[:ALL_CURVES][D[:edited_curve_id][]]
-
-    name = isnothing(name) ? nt.name : name
-    color = isnothing(color) ? nt.color : color
-    points = isnothing(points) ? nt.points : points
-    is_smooth = isnothing(is_smooth) ? nt.is_smooth : is_smooth
-    curve_type = isnothing(curve_type) ? nt.curve_type : curve_type
-    # @info "n", name, "c", color, "pts", length(points), "sm", is_smooth 
-    @assert typeof(name) == typeof(nt.name)
-
-    # @info "col type", typeof(color), "col t2", typeof(nt.color)
-    # @info "col check", typeof(color) == typeof(nt.color)
-    
-    @assert typeof(color) == typeof(nt.color)
-    # @info "no assertion errors"
-    @assert typeof(points) == typeof(nt.points)
-    @assert eltype(is_smooth) == eltype(is_smooth)
-    if curve_type == :bezier && !(length(is_smooth) == div(length(points)-1,3)+1)
-        #make it the correct length
-        is_smooth = fill(false, div(length(points)-1,3)+1)
-    end
-    @assert typeof(curve_type) == Symbol
-
-    D[:ALL_CURVES][D[:edited_curve_id][]] = (;name, color, points, is_smooth, curve_type)
-
-end
-
-function update_current_curve_controls!(D::Dict{Symbol, Any}, cdata=nothing)
-    curve_controls = D[:curve_controls] 
-    cdata = isnothing(cdata) ? D[:ALL_CURVES][D[:edited_curve_id][]] : cdata
-
-    TB, current_curve, crv_label = curve_controls
-    # TB.placeholder[] = cdata.name #this doesn't do anything
-    # current_color[] = cdata.color 
-    
-
-    crv_label.text[] = "Current curve: $(cdata.name)"
+    CImGui.PopItemWidth()
 
     return nothing
 end
 
-function rebuild_menu_options!(menu, ALL_CURVES)
-    
-    opts = Vector{Tuple{String, Int}}()
-    # @info "before", opts
-    for (i, crv) in enumerate(ALL_CURVES)
-        push!(opts, (crv.name, i))
+function render_bottombar!(state::AppState, rt::GuiRuntime)
+    formats = (:csv, :tab, :space, :semicolon)
+    format_names = ("CSV (,)", "Tab (\\t)", "Space ( )", "Semicolon (;)")
+
+    CImGui.PushItemWidth(90.0f0)
+    if CImGui.InputInt("Points", rt.export_num_ref, 0, 0)
+        state.num_export = max(2, Int(rt.export_num_ref[]))
+        rt.export_num_ref[] = Cint(state.num_export)
     end
-    # @info "options done", opts
-    menu.options[] = opts
-end
+    CImGui.PopItemWidth()
 
-
-function switch_other_curves_plot!(ax, all_curves, id, plot_handles; N = 1000)
-    #delete old plots
-    if !isnothing(plot_handles) || !isempty(plot_handles)
-        for plt in plot_handles
-            delete!(ax, plt)
+    CImGui.SameLine()
+    cur_fmt_idx = something(findfirst(==(state.export_format), formats), 1)
+    CImGui.PushItemWidth(120.0f0)
+    if CImGui.BeginCombo("##export_fmt", format_names[cur_fmt_idx])
+        for (i, fn) in enumerate(format_names)
+            is_sel = (i == cur_fmt_idx)
+            if CImGui.Selectable(fn, is_sel)
+                state.export_format = formats[i]
+            end
+            is_sel && CImGui.SetItemDefaultFocus()
         end
-        empty!(plot_handles)
-    else
-        return nothing
+        CImGui.EndCombo()
     end
-    #gather new curves to plot
-    ids = filter(i -> i!=id, eachindex(all_curves))
-    # @info "ids", ids, "id", id
-    isnothing(ids) && return nothing
-    for i in ids
-        CD = all_curves[i]
-        pts = eval_curve(CD; samples = N)
-        color = CD.color
-        push!(plot_handles, lines!(ax, pts, color= color))
+    CImGui.PopItemWidth()
+
+    CImGui.SameLine()
+    horiz_ref = Ref(state.export_horizontal)
+    if CImGui.Checkbox("Sample in X", horiz_ref)
+        state.export_horizontal = horiz_ref[]
     end
+
+    CImGui.SameLine()
+    if CImGui.Button("Export")
+        try
+            export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
+                          N = state.num_export,
+                          format = state.export_format,
+                          export_folder = state.export_folder,
+                          sample_horizontal = state.export_horizontal)
+            dest = isnothing(state.export_folder) ? pwd() : state.export_folder
+            state.status_text = "Exported $(length(state.all_curves)) curve(s) to $dest"
+        catch e
+            state.status_text = "Export error: $(sprint(showerror, e))"
+        end
+    end
+
+    CImGui.SameLine()
+    CImGui.TextDisabled("Status: $(state.status_text)")
+    CImGui.TextDisabled("Keys: 'a' add, 'd' delete, 's' toggle sharp | Scroll: zoom | RMB: pan | Ctrl+LMB: reset zoom | Drop image to load")
     return nothing
 end
 
+function main(;
+        num_colors = 32,
+        sidebar_width = 230.0f0,
+        bottombar_height = 68.0f0,
+        PICK_THRESHOLD = 12.0,
+        number_of_fine_points = 1000,
+        window_size = (1100, 760),
+    )
 
-function initial_curve(D::Dict{Symbol, Any}; reset = false)
-    
-    points = get_initial_curve_pts(D[:scale_rect][])
-    CB = CubicBezierCurve(points)
-    is_sm = CB.is_smooth
-    color = D[:current_color][]
-    ntinit = (;name= "Curve 01", color, points, is_smooth = is_sm)
-    # @info "reset start"
-    if reset
-        D[:current_curve][] = CB
-        
-        D[:edited_curve_id][] = 1
-        allc = D[:ALL_CURVES]
-        length(allc)>2 && deleteat!(allc, 2:length(allc))
-        D[:current_color][] = color
-        # @info "edited", D[:edited_curve_id][]
-        # @info "CC", D[:current_curve]
-        update_curve!(D; ntinit...)
-        # @info "rebuild"
-        menu_curves = D[:curves_menu]
-        rebuild_menu_options!(menu_curves, D[:ALL_CURVES])
-        menu_curves.i_selected[] = 1
-        # @info "switch"
-        switch_other_curves_plot!(D[:ax], D[:ALL_CURVES], 1, D[:other_curve_plots])
-        update_current_curve_controls!(D)
+    assets_folder = joinpath(dirname(@__DIR__), "assets")
+    init_img = try
+        load(joinpath(assets_folder, "example_raster_plot.jpg"))
+    catch
+        fill(RGB(0.1, 0.1, 0.1), 480, 640)
     end
-    return ntinit
+
+    state = AppState(init_img; num_colors)
+    rt = GuiRuntime(state; num_eval_points = number_of_fine_points)
+
+    CImGui.set_backend(:GlfwOpenGL3)
+    ctx = CImGui.CreateContext()
+    CImGui.StyleColorsDark()
+
+    CImGui.render(ctx; window_size, window_title = "YetAnotherPlotDigitizer") do
+        if !rt.drop_registered
+            win = GLFW.GetCurrentContext()
+            if win.handle != C_NULL
+                GLFW.SetDropCallback(win, (_, paths) -> begin
+                    if !isempty(paths)
+                        rt.pending_drop = first(paths)
+                    end
+                end)
+                rt.drop_registered = true
+            end
+        end
+
+        if isnothing(rt.tex_ref)
+            upload_image_texture!(rt, state.ref_img)
+        end
+
+        if !isnothing(rt.pending_drop)
+            path = rt.pending_drop
+            rt.pending_drop = nothing
+            load_image_file!(state, rt, path)
+        end
+
+        vp = CImGui.GetMainViewport()
+        vp_pos = unsafe_load(vp.WorkPos)
+        vp_size = unsafe_load(vp.WorkSize)
+        CImGui.SetNextWindowPos(vp_pos)
+        CImGui.SetNextWindowSize(vp_size)
+
+        flags = CImGui.ImGuiWindowFlags_NoTitleBar |
+                CImGui.ImGuiWindowFlags_NoResize |
+                CImGui.ImGuiWindowFlags_NoMove |
+                CImGui.ImGuiWindowFlags_NoCollapse |
+                CImGui.ImGuiWindowFlags_NoBringToFrontOnFocus
+
+        if CImGui.Begin("##MainWindow", C_NULL, flags)
+            avail = CImGui.GetContentRegionAvail()
+            canvas_w = max(avail.x - sidebar_width - 8.0f0, 100.0f0)
+            canvas_h = max(avail.y - bottombar_height - 8.0f0, 100.0f0)
+
+            if CImGui.BeginChild("##CanvasPane", CImGui.ImVec2(canvas_w, canvas_h), false)
+                render_canvas!(state, rt, CImGui.GetContentRegionAvail(); pick_thresh_px = Float64(PICK_THRESHOLD))
+            end
+            CImGui.EndChild()
+
+            CImGui.SameLine()
+            if CImGui.BeginChild("##SidebarPane", CImGui.ImVec2(sidebar_width, canvas_h), true)
+                render_sidebar!(state, rt)
+            end
+            CImGui.EndChild()
+
+            if CImGui.BeginChild("##BottomPane", CImGui.ImVec2(avail.x, bottombar_height), true)
+                render_bottombar!(state, rt)
+            end
+            CImGui.EndChild()
+        end
+        CImGui.End()
+    end
+
+    return nothing
 end

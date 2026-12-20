@@ -113,7 +113,7 @@ end
 
 function AppState(ref_img; num_colors::Int = 32, num_export::Int = 100)
     cmap = RGB{Float64}.(distinguishable_colors(num_colors, rand(RGB)))
-    scale_rect = default_scale_markers(size(ref_img))
+    scale_rect = default_scale_markers((size(ref_img, 2), size(ref_img, 1)))
     X1, X2, Y1, Y2 = scale_rect
     bbox = (X1[1], X2[1], Y1[2], Y2[2])
     cd_init = CurveData(bbox, "Curve 1", first(cmap))

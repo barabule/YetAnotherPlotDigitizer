@@ -2,15 +2,15 @@
 
 module YetAnotherPlotDigitizer
 
-using GLMakie
-import GLMakie.GLFW
-using LinearAlgebra 
-using StaticArrays 
-using Observables
+using CImGui
+using CImGui.lib
+import GLFW
+import ModernGL as GL
+using LinearAlgebra
+using StaticArrays
 using FileIO
 using Colors
 using DelimitedFiles
-using Pkg
 using DataInterpolations
 using FileTypes
 
