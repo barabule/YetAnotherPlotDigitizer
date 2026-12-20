@@ -8,6 +8,7 @@ mutable struct GuiRuntime
     tex_ref::Union{Nothing, CImGui.lib.ImTextureRef}
     img_w::Int
     img_h::Int
+    last_canvas_size::CImGui.ImVec2
     needs_fit::Bool
     drop_registered::Bool
     pending_drop::Union{Nothing, String}
@@ -32,6 +33,7 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         nothing,
         size(state.ref_img, 2),
         size(state.ref_img, 1),
+        CImGui.ImVec2(0.0f0, 0.0f0),
         true,
         false,
         nothing,
@@ -306,7 +308,10 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     canvas_h = max(avail_size.y, 100.0f0)
     canvas_size = CImGui.ImVec2(canvas_w, canvas_h)
 
-    if rt.needs_fit
+    if rt.needs_fit ||
+       abs(canvas_w - rt.last_canvas_size.x) > 0.5f0 ||
+       abs(canvas_h - rt.last_canvas_size.y) > 0.5f0
+        rt.last_canvas_size = canvas_size
         fit_image_to_canvas!(state, rt, canvas_size)
     end
 
