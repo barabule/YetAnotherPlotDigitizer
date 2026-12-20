@@ -290,6 +290,7 @@ function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin:
     r = marker_radius_px(rt)
     w = Float64(rt.img_w)
     h = Float64(rt.img_h)
+    labels = ("X1", "X2", "Y1", "Y2")
     for (i, pt) in enumerate(state.scale_rect)
         s = image_to_screen(pt, origin, cam_offset, cam_zoom)
         if i <= 2
@@ -297,11 +298,13 @@ function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin:
             p_bot = image_to_screen(SVector(Float64(pt[1]), h), origin, cam_offset, cam_zoom)
             add_dashed_line!(draw_list, p_top, p_bot, col_x_line, 2.0f0)
             CImGui.AddCircle(draw_list, s, r, col_x, 20, 2.2f0)
+            CImGui.AddText(draw_list, CImGui.ImVec2(s.x + r + 4.0f0, s.y - r - 2.0f0), col_x, labels[i])
         else
             p_left = image_to_screen(SVector(0.0, Float64(pt[2])), origin, cam_offset, cam_zoom)
             p_right = image_to_screen(SVector(w, Float64(pt[2])), origin, cam_offset, cam_zoom)
             add_dashed_line!(draw_list, p_left, p_right, col_y_line, 2.0f0)
             CImGui.AddCircle(draw_list, s, r, col_y, 20, 2.2f0)
+            CImGui.AddText(draw_list, CImGui.ImVec2(s.x + r + 4.0f0, s.y - r - 2.0f0), col_y, labels[i])
         end
     end
     return nothing
@@ -450,7 +453,9 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     if rt.dragged_target != :none && CImGui.IsMouseDown(CImGui.ImGuiMouseButton_Left)
         img_pos = screen_to_image(mouse_pos, origin, state.cam_offset, state.cam_zoom)
         if rt.dragged_target == :scale
-            state.scale_rect[rt.dragged_index] = SVector{2, Float32}(img_pos[1], img_pos[2])
+            cx = clamp(img_pos[1], 0.0, Float64(rt.img_w))
+            cy = clamp(img_pos[2], 0.0, Float64(rt.img_h))
+            state.scale_rect[rt.dragged_index] = SVector{2, Float32}(cx, cy)
             state.sync_export && _sync_export_ui!(state, rt)
         elseif rt.dragged_target == :sync_line
             lo, hi = overlap_x_bounds(state.all_curves)
