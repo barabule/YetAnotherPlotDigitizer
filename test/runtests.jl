@@ -1,7 +1,7 @@
 using Test
 using StaticArrays
 using Colors
-using YetAnotherPlotDigitizer
+import YetAnotherPlotDigitizer
 
 const YAPD = YetAnotherPlotDigitizer
 
