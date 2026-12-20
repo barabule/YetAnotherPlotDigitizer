@@ -20,12 +20,14 @@ mutable struct GuiRuntime
     export_num_ref::Ref{Cint}
     scale_refs::Vector{Ref{Cdouble}}
     color_buf::Vector{Cfloat}
+    width_ref::Ref{Cfloat}
 end
 
 function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
     name_buf = zeros(UInt8, 128)
-    _sync_name_buf!(name_buf, state.all_curves[state.edited_curve_id].name)
-    c = RGB{Float32}(state.all_curves[state.edited_curve_id].color)
+    cd = state.all_curves[state.edited_curve_id]
+    _sync_name_buf!(name_buf, cd.name)
+    c = RGB{Float32}(cd.color)
     return GuiRuntime(
         nothing,
         size(state.ref_img, 2),
@@ -42,6 +44,7 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         Ref{Cint}(state.num_export),
         [Ref{Cdouble}(v) for v in state.plot_range],
         Cfloat[c.r, c.g, c.b],
+        Ref{Cfloat}(cd.width),
     )
 end
 
@@ -123,6 +126,7 @@ function _sync_curve_ui!(state::AppState, rt::GuiRuntime)
     rt.color_buf[1] = c.r
     rt.color_buf[2] = c.g
     rt.color_buf[3] = c.b
+    rt.width_ref[] = Cfloat(cd.width)
     rt.last_curve_id = state.edited_curve_id
     return nothing
 end
@@ -167,7 +171,7 @@ function draw_curve!(draw_list, CD::CurveData, rt::GuiRuntime, origin::CImGui.Im
         rt.screen_buf[i] = image_to_screen(rt.eval_buf[i], origin, cam_offset, cam_zoom)
     end
     line_col = col_u32(CD.color, is_active ? 0.8f0 : 0.55f0)
-    thickness = is_active ? 4.0f0 : 3.0f0
+    thickness = is_active ? CD.width : 0.75f0 * CD.width
     CImGui.AddPolyline(draw_list, pointer(rt.screen_buf), M, line_col, thickness, CImGui.ImDrawFlags_None)
 
     is_active || return nothing
@@ -422,10 +426,29 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     CImGui.Separator()
 
     active_cd = state.all_curves[state.edited_curve_id]
-    CImGui.PushItemWidth(-1.0f0)
+    swatch_w = 28.0f0
+    line_h = CImGui.GetTextLineHeight()
+    combo_w = CImGui.GetContentRegionAvail().x - swatch_w - 8.0f0
+    let p = CImGui.GetCursorScreenPos(), dl = CImGui.GetWindowDrawList(), fh = CImGui.GetFrameHeight()
+        cy = p.y + fh * 0.5f0
+        sw_col = col_u32(active_cd.color, 0.85f0)
+        sw_thick = clamp(active_cd.width * 0.5f0, 1.5f0, 8.0f0)
+        CImGui.AddLine(dl, CImGui.ImVec2(p.x + 2.0f0, cy), CImGui.ImVec2(p.x + swatch_w - 2.0f0, cy), sw_col, sw_thick)
+        CImGui.Dummy(CImGui.ImVec2(swatch_w, fh))
+    end
+    CImGui.SameLine()
+    CImGui.PushItemWidth(max(combo_w, 80.0f0))
     if CImGui.BeginCombo("##curve_select", active_cd.name)
+        dl = CImGui.GetWindowDrawList()
         for (i, cd) in enumerate(state.all_curves)
             is_sel = (i == state.edited_curve_id)
+            p = CImGui.GetCursorScreenPos()
+            cy = p.y + line_h * 0.5f0
+            sw_col = col_u32(cd.color, 0.85f0)
+            sw_thick = clamp(cd.width * 0.5f0, 1.5f0, 8.0f0)
+            CImGui.AddLine(dl, CImGui.ImVec2(p.x + 2.0f0, cy), CImGui.ImVec2(p.x + swatch_w - 2.0f0, cy), sw_col, sw_thick)
+            CImGui.Dummy(CImGui.ImVec2(swatch_w, line_h))
+            CImGui.SameLine()
             if CImGui.Selectable("$(cd.name)##curve_$i", is_sel)
                 state.edited_curve_id = i
                 _sync_curve_ui!(state, rt)
@@ -474,6 +497,12 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
         new_col = RGB{Float64}(rt.color_buf[1], rt.color_buf[2], rt.color_buf[3])
         state.all_curves[state.edited_curve_id] = update(state.all_curves[state.edited_curve_id]; color = new_col)
     end
+    CImGui.SameLine()
+    CImGui.PushItemWidth(-1.0f0)
+    if CImGui.SliderFloat("##curve_width", rt.width_ref, 1.0f0, 20.0f0, "%.1f px")
+        state.all_curves[state.edited_curve_id] = update(state.all_curves[state.edited_curve_id]; width = rt.width_ref[])
+    end
+    CImGui.PopItemWidth()
 
     active_cd = state.all_curves[state.edited_curve_id]
     cur_itp_idx = ITP_Dict[active_cd.curve_type]

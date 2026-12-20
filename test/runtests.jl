@@ -15,6 +15,12 @@ const YAPD = YetAnotherPlotDigitizer
     @test cd.curve_type === :bezier
     @test length(YAPD.control_points(cd.curve)) == 4
     @test length(cd.points) == 4
+    @test cd.width === 8.0f0
+
+    cd_w = YAPD.update(cd; width = 12.5)
+    @test cd_w.width === 12.5f0
+    @test YAPD.add(cd_w, SVector(5.0, 5.0)).width === 12.5f0
+    @test YAPD.change_curve_type(cd_w, :linear).width === 12.5f0
 
     # Add, move, toggle_sharp, remove on Bezier CurveData
     cd2 = YAPD.add(cd, SVector(5.0, 5.0))

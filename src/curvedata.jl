@@ -215,12 +215,17 @@ end
 struct CurveData{T<:Real, C<:AbstractCurve{T}}
     name::String
     color::Color
+    width::Float32
     curve::C
 end
 
-function CurveData(name::String, pts::Vector{SVector{2, T}}, color::Color, ct::Symbol, is_smooth::Vector{Bool}) where {T<:Real}
+function CurveData(name::String, color::Color, curve::C; width::Real = 8.0f0) where {T<:Real, C<:AbstractCurve{T}}
+    return CurveData{T, C}(name, color, Float32(width), curve)
+end
+
+function CurveData(name::String, pts::Vector{SVector{2, T}}, color::Color, ct::Symbol, is_smooth::Vector{Bool}; width::Real = 8.0f0) where {T<:Real}
     curve = make_curve(pts, ct; is_smooth)
-    return CurveData{T, typeof(curve)}(name, color, curve)
+    return CurveData{T, typeof(curve)}(name, color, Float32(width), curve)
 end
 
 function Base.getproperty(CD::CurveData, s::Symbol)
@@ -234,12 +239,12 @@ function Base.getproperty(CD::CurveData, s::Symbol)
     return getfield(CD, s)
 end
 
-add(CD::CurveData, pos) = CurveData(CD.name, CD.color, add_point(CD.curve, pos))
-rem(CD::CurveData, pos) = CurveData(CD.name, CD.color, remove_point(CD.curve, pos))
+add(CD::CurveData, pos) = CurveData(CD.name, CD.color, add_point(CD.curve, pos); width = CD.width)
+rem(CD::CurveData, pos) = CurveData(CD.name, CD.color, remove_point(CD.curve, pos); width = CD.width)
 move!(CD::CurveData, idx, pos) = (move!(CD.curve, idx, pos); CD)
 move(CD::CurveData, idx, pos) = move!(CD, idx, pos)
-toggle_sharp(CD::CurveData, pos) = CurveData(CD.name, CD.color, toggle_sharp(CD.curve, pos))
-change_curve_type(CD::CurveData, ct::Symbol) = CurveData(CD.name, CD.color, change_curve_type(CD.curve, ct))
+toggle_sharp(CD::CurveData, pos) = CurveData(CD.name, CD.color, toggle_sharp(CD.curve, pos); width = CD.width)
+change_curve_type(CD::CurveData, ct::Symbol) = CurveData(CD.name, CD.color, change_curve_type(CD.curve, ct); width = CD.width)
 
 eval_curve!(buffer::AbstractVector{SVector{2, F}}, CD::CurveData) where {F<:AbstractFloat} =
     eval_curve!(buffer, CD.curve)
@@ -249,23 +254,25 @@ sample_curve(CD::CurveData; samples = 1000, arclen = false, lut_samples = 100) =
 find_closest_point_to_position(CD::CurveData, pos; thresh::Union{Nothing, Real} = nothing) =
     find_closest_point_to_position(CD.curve, pos; thresh)
 
-function update(CD::CurveData; name = nothing, color = nothing)
+function update(CD::CurveData; name = nothing, color = nothing, width = nothing)
     new_name = isnothing(name) ? CD.name : name
     @assert typeof(new_name) == typeof(CD.name)
 
     new_color = isnothing(color) ? CD.color : color
     @assert typeof(new_color) == typeof(CD.color)
 
-    return CurveData(new_name, new_color, CD.curve)
+    new_width = isnothing(width) ? CD.width : Float32(width)
+
+    return CurveData(new_name, new_color, CD.curve; width = new_width)
 end
 
 """
-    CurveData(bbox::Tuple{T, T, T, T}, name, color; itp = :bezier) where T<:Real
+    CurveData(bbox::Tuple{T, T, T, T}, name, color; itp = :bezier, width = 8.0f0) where T<:Real
 
 Construct a default curve from a bounding box `(xmin, xmax, ymin, ymax)` with the
 minimum number of points required for `itp`.
 """
-function CurveData(bbox::Tuple{T, T, T, T}, name, color; itp::Symbol = :bezier) where {T<:Real}
+function CurveData(bbox::Tuple{T, T, T, T}, name, color; itp::Symbol = :bezier, width::Real = 8.0f0) where {T<:Real}
     @assert in(itp, InterpolationTypeList)
 
     N = minimum_points(itp)
@@ -284,5 +291,5 @@ function CurveData(bbox::Tuple{T, T, T, T}, name, color; itp::Symbol = :bezier) 
     push!(pts, PN)
 
     curve = make_curve(pts, itp)
-    return CurveData(name, color, curve)
+    return CurveData(name, color, curve; width)
 end
