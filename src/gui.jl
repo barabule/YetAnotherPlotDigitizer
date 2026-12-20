@@ -216,20 +216,47 @@ function draw_curve!(draw_list, CD::CurveData, rt::GuiRuntime, origin::CImGui.Im
     return nothing
 end
 
+function add_dashed_line!(draw_list, p1::CImGui.ImVec2, p2::CImGui.ImVec2, col, thickness::Float32;
+                          dash_px::Float32 = 8.0f0, gap_px::Float32 = 6.0f0)
+    dx = p2.x - p1.x
+    dy = p2.y - p1.y
+    len = hypot(dx, dy)
+    len <= 0.5f0 && return nothing
+    ux = dx / len
+    uy = dy / len
+    step = dash_px + gap_px
+    d = 0.0f0
+    while d < len
+        d_end = min(d + dash_px, len)
+        q1 = CImGui.ImVec2(p1.x + ux * d, p1.y + uy * d)
+        q2 = CImGui.ImVec2(p1.x + ux * d_end, p1.y + uy * d_end)
+        CImGui.AddLine(draw_list, q1, q2, col, thickness)
+        d += step
+    end
+    return nothing
+end
+
 function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin::CImGui.ImVec2,
                              cam_offset::SVector{2, Float64}, cam_zoom::Float64)
     col_x = col_u32(RGB(0.95, 0.2, 0.2), 0.95f0)
     col_y = col_u32(RGB(0.2, 0.9, 0.25), 0.95f0)
+    col_x_line = col_u32(RGB(0.95, 0.2, 0.2), 0.7f0)
+    col_y_line = col_u32(RGB(0.2, 0.9, 0.25), 0.7f0)
     r = marker_radius_px(rt)
-    tick = 2.2f0 * r
+    w = Float64(rt.img_w)
+    h = Float64(rt.img_h)
     for (i, pt) in enumerate(state.scale_rect)
         s = image_to_screen(pt, origin, cam_offset, cam_zoom)
-        col = i <= 2 ? col_x : col_y
-        CImGui.AddCircle(draw_list, s, r, col, 20, 2.2f0)
         if i <= 2
-            CImGui.AddLine(draw_list, CImGui.ImVec2(s.x, s.y - tick), CImGui.ImVec2(s.x, s.y + tick), col, 2.0f0)
+            p_top = image_to_screen(SVector(Float64(pt[1]), 0.0), origin, cam_offset, cam_zoom)
+            p_bot = image_to_screen(SVector(Float64(pt[1]), h), origin, cam_offset, cam_zoom)
+            add_dashed_line!(draw_list, p_top, p_bot, col_x_line, 2.0f0)
+            CImGui.AddCircle(draw_list, s, r, col_x, 20, 2.2f0)
         else
-            CImGui.AddLine(draw_list, CImGui.ImVec2(s.x - tick, s.y), CImGui.ImVec2(s.x + tick, s.y), col, 2.0f0)
+            p_left = image_to_screen(SVector(0.0, Float64(pt[2])), origin, cam_offset, cam_zoom)
+            p_right = image_to_screen(SVector(w, Float64(pt[2])), origin, cam_offset, cam_zoom)
+            add_dashed_line!(draw_list, p_left, p_right, col_y_line, 2.0f0)
+            CImGui.AddCircle(draw_list, s, r, col_y, 20, 2.2f0)
         end
     end
     return nothing
