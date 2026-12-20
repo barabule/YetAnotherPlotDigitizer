@@ -126,6 +126,12 @@ end
         @test length(tlines) == 11
         @test split(tlines[1], ' ') == ["X", "Curve_1", "Curve_2"]
         @test length(split(tlines[2], ' ')) == 3
+
+        # Explicit sync_filename (auto-appends extension if omitted)
+        custom_fn = joinpath(dir, "my_sync_out")
+        YAPD.export_curves([cd1, cd2], scale_rect, [0.0, 100.0, 0.0, 10.0], [:linear, :linear];
+                           N = 5, format = :csv, sync_x = (lo + 0.5, hi - 0.5), sync_filename = custom_fn)
+        @test isfile(custom_fn * ".csv")
     end
 
     # Round-trip img_x <-> out_x (linear and log)

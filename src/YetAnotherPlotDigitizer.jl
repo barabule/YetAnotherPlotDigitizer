@@ -12,6 +12,7 @@ using FileIO
 using Colors
 using DelimitedFiles
 using FileTypes
+import NativeFileDialog
 
 include("typedefs.jl")
 include("bezier.jl")

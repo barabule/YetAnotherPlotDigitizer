@@ -12,7 +12,8 @@ function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
                     format = :csv,
                     export_folder::Union{Nothing, String} = nothing,
                     sample_horizontal = false,
-                    sync_x::Union{Nothing, Tuple{Float64, Float64}} = nothing)
+                    sync_x::Union{Nothing, Tuple{Float64, Float64}} = nothing,
+                    sync_filename::Union{Nothing, String} = nothing)
 
     if format == :csv
         ext, delim = ".csv", ','
@@ -46,7 +47,13 @@ function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
             header[1 + k] = normalize_header_name(CD.name, format)
         end
 
-        fn = isnothing(export_folder) ? "exported_curves" * ext : joinpath(export_folder, "exported_curves" * ext)
+        fn = if !isnothing(sync_filename)
+            isempty(splitext(sync_filename)[2]) ? sync_filename * ext : sync_filename
+        elseif isnothing(export_folder)
+            "exported_curves" * ext
+        else
+            joinpath(export_folder, "exported_curves" * ext)
+        end
         open(fn, "w") do io
             writedlm(io, permutedims(header), delim)
             writedlm(io, mat, delim)

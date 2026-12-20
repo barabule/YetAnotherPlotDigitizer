@@ -828,21 +828,41 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     end
     if CImGui.Button("Export", CImGui.ImVec2(btn_w, 0.0f0))
         try
-            sync_arg = state.sync_export ? (state.sync_x_img[1], state.sync_x_img[2]) : nothing
+            default_dir = (!isnothing(state.export_folder) && isdir(state.export_folder)) ? state.export_folder : homedir()
             if state.sync_export
                 lo, hi = overlap_x_bounds(state.all_curves)
                 if lo >= hi
                     error("Curves have no overlapping X interval")
                 end
+                flt = state.export_format == :csv ? "csv" : "txt"
+                chosen = NativeFileDialog.save_file(default_dir; filterlist = flt)
+                if isempty(chosen)
+                    state.status_text = "Export cancelled"
+                else
+                    state.export_folder = dirname(chosen)
+                    export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
+                                  N = state.num_export,
+                                  format = state.export_format,
+                                  export_folder = state.export_folder,
+                                  sample_horizontal = false,
+                                  sync_x = (state.sync_x_img[1], state.sync_x_img[2]),
+                                  sync_filename = chosen)
+                    state.status_text = "Exported $(basename(chosen))"
+                end
+            else
+                chosen = NativeFileDialog.pick_folder(default_dir)
+                if isempty(chosen)
+                    state.status_text = "Export cancelled"
+                else
+                    state.export_folder = chosen
+                    export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
+                                  N = state.num_export,
+                                  format = state.export_format,
+                                  export_folder = chosen,
+                                  sample_horizontal = state.export_horizontal)
+                    state.status_text = "Exported $(length(state.all_curves)) curve(s) to $chosen"
+                end
             end
-            export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
-                          N = state.num_export,
-                          format = state.export_format,
-                          export_folder = state.export_folder,
-                          sample_horizontal = state.export_horizontal,
-                          sync_x = sync_arg)
-            dest = isnothing(state.export_folder) ? pwd() : state.export_folder
-            state.status_text = "Exported $(length(state.all_curves)) curve(s) to $dest"
         catch e
             state.status_text = "Export error: $(sprint(showerror, e))"
         end
