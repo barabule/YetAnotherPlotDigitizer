@@ -204,7 +204,7 @@ function find_closest_point_to_position(c::AbstractCurve, pos; thresh::Union{Not
     idx = -1
     dmin = Inf
     for i in eachindex(pts)
-        dist = norm(pts[i] - pos)
+        dist = _norm2(pts[i] - pos)
         if dist < dmin
             idx = i
             dmin = dist

@@ -6,7 +6,6 @@ using CImGui
 using CImGui.lib
 import GLFW
 import ModernGL as GL
-using LinearAlgebra
 using StaticArrays
 import PNGFiles
 import JpegTurbo

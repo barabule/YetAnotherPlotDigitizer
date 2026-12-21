@@ -2,6 +2,13 @@
 
 
 
+@inline _norm2(v) = hypot(v[1], v[2])
+@inline _dot2(a, b) = a[1] * b[1] + a[2] * b[2]
+@inline function _normalize2(v)
+    n = _norm2(v)
+    return iszero(n) ? zero(v) : v / n
+end
+
 abstract type ScaleType end
 
 struct LogScaleType<:ScaleType
@@ -139,7 +146,7 @@ function delete_closest_segment(C::CubicBezierCurve, pos::PT) where PT
         i1 = (i-1) * 3 + 1
         
         CP1 = C.points[i1]
-        d = norm(pos - CP1)
+        d = _norm2(pos - CP1)
         
         if d < d_closest
             d_closest = d
@@ -233,8 +240,8 @@ function move_handle!(C::CubicBezierCurve, ids, position)
     id_other_handle == 0 && return nothing # 1st or last CP    
     
     #if smooth, preserve the length of the other handle and make it parallel to this handle, leave the CP alone
-    handle_length_other = norm(C.points[id_CP] - C.points[id_other_handle])
-    handle_dir = normalize(C.points[id_this_handle] - C.points[id_CP])
+    handle_length_other = _norm2(C.points[id_CP] - C.points[id_other_handle])
+    handle_dir = _normalize2(C.points[id_this_handle] - C.points[id_CP])
 
     C.points[id_other_handle] = C.points[id_CP] - handle_dir * handle_length_other
 
@@ -264,7 +271,7 @@ function find_closest_control_point_to_position(C::CubicBezierCurve, position)
     ids_cp = filter(i-> is_control_point(i), 1:length(points))
 
     for (i, id_cp) in enumerate(ids_cp)
-        d = norm(points[id_cp] - position)
+        d = _norm2(points[id_cp] - position)
         if d < d_closest
             i_closest = i
             d_closest = d
@@ -286,8 +293,8 @@ function toggle_smoothness(C::CubicBezierCurve, cp_id)
         h1_id, h2_id = cp_pt_id - 1, cp_pt_id + 1
         H11, H1 = C.points[h1_id-1], C.points[h1_id]
         H2, H22 = C.points[h2_id], C.points[h2_id+1]
-        new_dir = normalize(H22 - H11)
-        l1, l2 = norm(CP - H1), norm(CP - H2)
+        new_dir = _normalize2(H22 - H11)
+        l1, l2 = _norm2(CP - H1), _norm2(CP - H2)
         
         C.points[h1_id] = CP - new_dir * l1
         C.points[h2_id] = CP + new_dir * l2
@@ -306,9 +313,10 @@ function find_closest_point_to_position(C::CubicBezierCurve, position; thresh = 
     i_closest = -1
     points = C.points
     
-    p = area == :square ? Inf : 2
+    is_square = area == :square
     for i in eachindex(points)
-        d = norm(points[i] - position, p)
+        delta = points[i] - position
+        d = is_square ? max(abs(delta[1]), abs(delta[2])) : _norm2(delta)
         if d < d_closest
             i_closest = i
             d_closest = d
@@ -336,12 +344,12 @@ function find_closest_segment(C::CubicBezierCurve, position)
     seg_before = cp_id-1
     pt_id_CP_before = (seg_before-1) * 3 + 1
     CP_bef = C.points[pt_id_CP_before]
-    d_bef = norm(CP_bef - position)
+    d_bef = _norm2(CP_bef - position)
     
     seg_after  = cp_id
     pt_id_CP_after = (seg_after -1) * 3 + 1
     CP_after = C.points[pt_id_CP_after]
-    d_aft = norm(CP_after - position)
+    d_aft = _norm2(CP_after - position)
 
     return d_bef<d_aft ? seg_before : seg_after
 end

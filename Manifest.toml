@@ -2,7 +2,7 @@
 
 julia_version = "1.13.2"
 manifest_format = "2.1"
-project_hash = "44b44410fa463e1045c454ce2290d51de7080f1d"
+project_hash = "36af04a2aadb021d5242952fdf922bbad1cfd7ad"
 
 [[deps.ATK_jll]]
 deps = ["Artifacts", "Glib_jll", "JLLWrappers", "Libdl"]
@@ -797,7 +797,7 @@ uuid = "c5fb5394-a638-5e4d-96e5-b29de1b5cf10"
 version = "1.6.0+0"
 
 [[deps.YetAnotherPlotDigitizer]]
-deps = ["CImGui", "Colors", "DelimitedFiles", "GLFW", "JpegTurbo", "LinearAlgebra", "ModernGL", "NativeFileDialog", "PNGFiles", "StaticArrays"]
+deps = ["CImGui", "Colors", "DelimitedFiles", "GLFW", "JpegTurbo", "ModernGL", "NativeFileDialog", "PNGFiles", "StaticArrays"]
 path = "."
 uuid = "e2b36d35-08f8-4606-b6fb-bb58ec6d10e6"
 version = "0.5.0"

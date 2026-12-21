@@ -188,7 +188,16 @@ struct CubicSplineInterp{T<:Real} <: AbstractPlotInterpolator{T}
         diag = [2 * (h[i] + h[i + 1]) for i in 1:m_int]
         rhs = [6 * ((uv[i + 2] - uv[i + 1]) / h[i + 1] - (uv[i + 1] - uv[i]) / h[i]) for i in 1:m_int]
         M = zeros(T, n)
-        M[2:(n - 1)] .= Tridiagonal(dl, diag, du) \ rhs
+        # Solve tridiagonal system via Thomas algorithm (strictly diagonally dominant)
+        for i in 2:m_int
+            w = dl[i - 1] / diag[i - 1]
+            diag[i] -= w * du[i - 1]
+            rhs[i] -= w * rhs[i - 1]
+        end
+        M[n - 1] = rhs[m_int] / diag[m_int]
+        for i in (m_int - 1):-1:1
+            M[i + 1] = (rhs[i] - du[i] * M[i + 2]) / diag[i]
+        end
         d = zeros(T, n)
         for i in 1:(n - 1)
             d[i] = (uv[i + 1] - uv[i]) / h[i] - h[i] * (2 * M[i] + M[i + 1]) / 6
@@ -337,7 +346,7 @@ end
 function find_closest(pts::Vector{PT}, pt) where PT
     dmin, idx = Inf, -1
     for i in eachindex(pts)
-        dist = norm(pt - pts[i])
+        dist = _norm2(pt - pts[i])
         if dist < dmin
             dmin = dist
             idx = i
@@ -369,7 +378,7 @@ function eval_pts_arclen(itp::ITP; samples = 1000, LUT_size = 100)
     tlut = LinRange(first(t), last(t), LUT_size)
     uLUT = [itp(x) for x in tlut]
     T = eltype(uLUT)
-    LUT = vcat(T(0), cumsum([norm((tlut[i] - tlut[i - 1], uLUT[i] - uLUT[i - 1])) for i in 2:LUT_size]))
+    LUT = vcat(T(0), cumsum([hypot(tlut[i] - tlut[i - 1], uLUT[i] - uLUT[i - 1]) for i in 2:LUT_size]))
     Ltotal = last(LUT)
     Li = LinRange(0, Ltotal, samples)
 

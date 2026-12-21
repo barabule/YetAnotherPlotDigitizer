@@ -79,7 +79,7 @@ function sample_arc_length(segment::AbstractVector{PT}; samples_per_segment = 10
     P_prev = first(segment)
     for (i, t) in enumerate(ti) 
         P_curr = cubic_bezier_point(t, segment...)
-        L[i] = norm(P_curr - P_prev)
+        L[i] = _norm2(P_curr - P_prev)
         if i>1
             L[i] += L[i-1]
         end
@@ -229,9 +229,9 @@ function closest_point_to_line_segment(L1, L2, P) #closest pt
     PL1 = P - L1
     L21 = L2 - L1
 
-    snL21 = dot(L21, L21) #squared norm
+    snL21 = _dot2(L21, L21) #squared norm
     
-    Q = L1 + dot(PL1, L21) * L21 / snL21 #projected point
+    Q = L1 + _dot2(PL1, L21) * L21 / snL21 #projected point
     if L1[1] !==L2[1]
         t = (L2[1] - Q[1]) / (L21[1])
     else
@@ -239,7 +239,7 @@ function closest_point_to_line_segment(L1, L2, P) #closest pt
     end
     # return (Q, norm(P-Q), t)
     return (;projection = Q,
-            distance = norm(P-Q),
+            distance = _norm2(P - Q),
             parameter = t)
 end
 
