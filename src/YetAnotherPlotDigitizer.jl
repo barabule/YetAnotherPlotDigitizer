@@ -8,10 +8,10 @@ import GLFW
 import ModernGL as GL
 using LinearAlgebra
 using StaticArrays
-using FileIO
+import PNGFiles
+import JpegTurbo
 using Colors
 using DelimitedFiles
-using FileTypes
 import NativeFileDialog
 
 include("typedefs.jl")

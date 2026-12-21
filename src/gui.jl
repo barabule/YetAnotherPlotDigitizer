@@ -157,13 +157,26 @@ function apply_loaded_image!(state::AppState, rt::GuiRuntime, img, label::Abstra
     return true
 end
 
+function _load_image(path::AbstractString)
+    header = open(path, "r") do io
+        read(io, 8)
+    end
+    if length(header) >= 8 && header[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+        return PNGFiles.load(path)
+    elseif length(header) >= 3 && header[1:3] == UInt8[0xff, 0xd8, 0xff]
+        return JpegTurbo.jpeg_decode(read(path))
+    else
+        error("Unsupported image format (only PNG and JPEG are supported): $(basename(path))")
+    end
+end
+
 function load_image_file!(state::AppState, rt::GuiRuntime, path::AbstractString)
     if !isfile(path)
         state.status_text = "File not found: $path"
         return false
     end
     try
-        img = load(path)
+        img = _load_image(path)
         return apply_loaded_image!(state, rt, img, basename(path); export_folder = dirname(abspath(path)))
     catch e
         state.status_text = "Failed to load image: $(sprint(showerror, e))"
@@ -221,7 +234,7 @@ function paste_clipboard_image!(state::AppState, rt::GuiRuntime)
             state.status_text = "No image found in clipboard"
             return false
         end
-        img = load(tmp_png)
+        img = PNGFiles.load(tmp_png)
         return apply_loaded_image!(state, rt, img, "clipboard image"; export_folder = pwd())
     catch
         state.status_text = "No image found in clipboard"
@@ -910,7 +923,7 @@ function main(;
 
     assets_folder = joinpath(dirname(@__DIR__), "assets")
     init_img = try
-        load(joinpath(assets_folder, "example_raster_plot.jpg"))
+        _load_image(joinpath(assets_folder, "example_raster_plot.jpg"))
     catch
         fill(RGB(0.1, 0.1, 0.1), 480, 640)
     end
