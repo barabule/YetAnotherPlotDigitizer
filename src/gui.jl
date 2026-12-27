@@ -286,12 +286,41 @@ function fit_image_to_canvas!(state::AppState, rt::GuiRuntime, canvas_size::CImG
 end
 
 function marker_radius_px(rt::GuiRuntime)
-    return max(6.0f0, Float32(hypot(rt.img_w, rt.img_h) / 100.0))
+    return clamp(Float32(hypot(rt.img_w, rt.img_h) / 100.0), 6.0f0, 9.0f0)
+end
+
+function _draw_halo_line!(draw_list, p1::CImGui.ImVec2, p2::CImGui.ImVec2, halo_col, fg_col, thickness::Float32)
+    CImGui.AddLine(draw_list, p1, p2, halo_col, thickness + 2.0f0)
+    CImGui.AddLine(draw_list, p1, p2, fg_col, thickness)
+    return nothing
+end
+
+function _draw_halo_marker!(draw_list, center::CImGui.ImVec2, r::Float32, shape::Symbol, halo_col, fg_col, thickness::Float32)
+    halo_t = thickness + 2.4f0
+    if shape === :diamond
+        top = CImGui.ImVec2(center.x, center.y - r)
+        right = CImGui.ImVec2(center.x + r, center.y)
+        bot = CImGui.ImVec2(center.x, center.y + r)
+        left = CImGui.ImVec2(center.x - r, center.y)
+        CImGui.AddQuad(draw_list, top, right, bot, left, halo_col, halo_t)
+        CImGui.AddQuad(draw_list, top, right, bot, left, fg_col, thickness)
+    else
+        CImGui.AddCircle(draw_list, center, r, halo_col, 20, halo_t)
+        CImGui.AddCircle(draw_list, center, r, fg_col, 20, thickness)
+    end
+    return nothing
+end
+
+function _adaptive_halo_rgb(state::AppState)
+    bg = effective_bg_color(state)
+    lum = 0.2126f0 * bg.r + 0.7152f0 * bg.g + 0.0722f0 * bg.b
+    return lum < 0.5f0 ? RGB(0.95, 0.95, 0.95) : RGB(0.05, 0.05, 0.05)
 end
 
 function draw_curve!(draw_list, CD::CurveData, rt::GuiRuntime, origin::CImGui.ImVec2,
                      cam_offset::SVector{2, Float64}, cam_zoom::Float64;
-                     is_active::Bool = false)
+                     is_active::Bool = false, highlighted_idx::Int = -1,
+                     halo_rgb::RGB{Float64} = RGB(0.05, 0.05, 0.05))
     eval_curve!(rt.eval_buf, CD)
     M = length(rt.eval_buf)
     @inbounds for i in 1:M
@@ -305,43 +334,46 @@ function draw_curve!(draw_list, CD::CurveData, rt::GuiRuntime, origin::CImGui.Im
 
     r_cp = marker_radius_px(rt)
     r_handle = 0.7f0 * r_cp
+    halo_col = col_u32(halo_rgb, 0.9f0)
+    halo_line_col = col_u32(halo_rgb, 0.7f0)
+    cp_col = col_u32(RGB(1.0, 0.25, 0.25), 1.0f0)
+    hi_col = col_u32(RGB(1.0, 0.9, 0.2), 1.0f0)
     pts = control_points(CD.curve)
+
     if is_bezier(CD.curve_type)
-        handle_line_col = col_u32(RGB(0.6, 0.6, 0.6), 0.85f0)
-        handle_col = col_u32(RGB(0.75, 0.75, 0.75), 1.0f0)
-        cp_col = col_u32(RGB(1.0, 0.25, 0.25), 1.0f0)
+        handle_line_col = col_u32(RGB(0.65, 0.65, 0.65), 0.9f0)
+        handle_col = col_u32(RGB(0.3, 0.7, 1.0), 1.0f0)
 
         for i in eachindex(pts)
             p_scr = image_to_screen(pts[i], origin, cam_offset, cam_zoom)
+            is_hi = (i == highlighted_idx)
             if is_control_point(i)
                 if i > 1
                     h_scr = image_to_screen(pts[i - 1], origin, cam_offset, cam_zoom)
-                    CImGui.AddLine(draw_list, p_scr, h_scr, handle_line_col, 1.5f0)
+                    _draw_halo_line!(draw_list, p_scr, h_scr, halo_line_col, handle_line_col, 1.5f0)
                 end
                 if i < length(pts)
                     h_scr = image_to_screen(pts[i + 1], origin, cam_offset, cam_zoom)
-                    CImGui.AddLine(draw_list, p_scr, h_scr, handle_line_col, 1.5f0)
+                    _draw_halo_line!(draw_list, p_scr, h_scr, halo_line_col, handle_line_col, 1.5f0)
                 end
                 cp_id = div(i - 1, 3) + 1
-                if CD.is_smooth[cp_id]
-                    CImGui.AddCircle(draw_list, p_scr, r_cp, cp_col, 20, 2.2f0)
-                else
-                    CImGui.AddQuad(draw_list,
-                        CImGui.ImVec2(p_scr.x, p_scr.y - r_cp),
-                        CImGui.ImVec2(p_scr.x + r_cp, p_scr.y),
-                        CImGui.ImVec2(p_scr.x, p_scr.y + r_cp),
-                        CImGui.ImVec2(p_scr.x - r_cp, p_scr.y),
-                        cp_col, 2.2f0)
-                end
+                shape = CD.is_smooth[cp_id] ? :circle : :diamond
+                r = is_hi ? r_cp * 1.3f0 : r_cp
+                t = is_hi ? 3.0f0 : 2.2f0
+                _draw_halo_marker!(draw_list, p_scr, r, shape, halo_col, is_hi ? hi_col : cp_col, t)
             else
-                CImGui.AddCircle(draw_list, p_scr, r_handle, handle_col, 16, 1.8f0)
+                r = is_hi ? r_handle * 1.3f0 : r_handle
+                t = is_hi ? 2.6f0 : 1.8f0
+                _draw_halo_marker!(draw_list, p_scr, r, :circle, halo_col, is_hi ? hi_col : handle_col, t)
             end
         end
     else
-        cp_col = col_u32(RGB(1.0, 0.25, 0.25), 1.0f0)
-        for p in pts
+        for (i, p) in enumerate(pts)
             p_scr = image_to_screen(p, origin, cam_offset, cam_zoom)
-            CImGui.AddCircle(draw_list, p_scr, r_cp, cp_col, 20, 2.2f0)
+            is_hi = (i == highlighted_idx)
+            r = is_hi ? r_cp * 1.3f0 : r_cp
+            t = is_hi ? 3.0f0 : 2.2f0
+            _draw_halo_marker!(draw_list, p_scr, r, :circle, halo_col, is_hi ? hi_col : cp_col, t)
         end
     end
     return nothing
@@ -368,30 +400,38 @@ function add_dashed_line!(draw_list, p1::CImGui.ImVec2, p2::CImGui.ImVec2, col, 
 end
 
 function draw_scale_markers!(draw_list, state::AppState, rt::GuiRuntime, origin::CImGui.ImVec2,
-                             cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+                             cam_offset::SVector{2, Float64}, cam_zoom::Float64;
+                             highlighted_idx::Int = -1)
     col_x = col_u32(RGB(0.95, 0.2, 0.2), 0.95f0)
     col_y = col_u32(RGB(0.2, 0.9, 0.25), 0.95f0)
     col_x_line = col_u32(RGB(0.95, 0.2, 0.2), 0.7f0)
     col_y_line = col_u32(RGB(0.2, 0.9, 0.25), 0.7f0)
+    halo_col = col_u32(_adaptive_halo_rgb(state), 0.9f0)
+    hi_col = col_u32(RGB(1.0, 0.9, 0.2), 1.0f0)
     r = marker_radius_px(rt)
     w = Float64(rt.img_w)
     h = Float64(rt.img_h)
     labels = ("X1", "X2", "Y1", "Y2")
     for (i, pt) in enumerate(state.scale_rect)
         s = image_to_screen(pt, origin, cam_offset, cam_zoom)
-        if i <= 2
+        is_hi = (i == highlighted_idx)
+        r_m = is_hi ? r * 1.3f0 : r
+        t = is_hi ? 3.0f0 : 2.2f0
+        is_x = (i <= 2)
+        fg_col = is_hi ? hi_col : (is_x ? col_x : col_y)
+        if is_x
             p_top = image_to_screen(SVector(Float64(pt[1]), 0.0), origin, cam_offset, cam_zoom)
             p_bot = image_to_screen(SVector(Float64(pt[1]), h), origin, cam_offset, cam_zoom)
             add_dashed_line!(draw_list, p_top, p_bot, col_x_line, 2.0f0)
-            CImGui.AddCircle(draw_list, s, r, col_x, 20, 2.2f0)
-            CImGui.AddText(draw_list, CImGui.ImVec2(s.x + r + 4.0f0, s.y - r - 2.0f0), col_x, labels[i])
         else
             p_left = image_to_screen(SVector(0.0, Float64(pt[2])), origin, cam_offset, cam_zoom)
             p_right = image_to_screen(SVector(w, Float64(pt[2])), origin, cam_offset, cam_zoom)
             add_dashed_line!(draw_list, p_left, p_right, col_y_line, 2.0f0)
-            CImGui.AddCircle(draw_list, s, r, col_y, 20, 2.2f0)
-            CImGui.AddText(draw_list, CImGui.ImVec2(s.x + r + 4.0f0, s.y - r - 2.0f0), col_y, labels[i])
         end
+        _draw_halo_marker!(draw_list, s, r_m, :circle, halo_col, fg_col, t)
+        lbl_pos = CImGui.ImVec2(s.x + r_m + 4.0f0, s.y - r_m - 2.0f0)
+        CImGui.AddText(draw_list, CImGui.ImVec2(lbl_pos.x + 1.0f0, lbl_pos.y + 1.0f0), halo_col, labels[i])
+        CImGui.AddText(draw_list, lbl_pos, fg_col, labels[i])
     end
     return nothing
 end
@@ -607,8 +647,24 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
         i == state.edited_curve_id && continue
         draw_curve!(draw_list, cd, rt, origin, state.cam_offset, state.cam_zoom; is_active = false)
     end
-    draw_curve!(draw_list, state.all_curves[state.edited_curve_id], rt, origin, state.cam_offset, state.cam_zoom; is_active = true)
-    draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
+    active_cd = state.all_curves[state.edited_curve_id]
+    active_pt_idx = if rt.dragged_target == :curve
+        rt.dragged_index
+    elseif is_hovered && rt.dragged_target == :none
+        find_closest_screen_point(control_points(active_cd.curve), mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
+    else
+        -1
+    end
+    draw_curve!(draw_list, active_cd, rt, origin, state.cam_offset, state.cam_zoom;
+                is_active = true, highlighted_idx = active_pt_idx, halo_rgb = _adaptive_halo_rgb(state))
+    active_scale_idx = if rt.dragged_target == :scale
+        rt.dragged_index
+    elseif is_hovered && rt.dragged_target == :none && !state.freeze_scale
+        find_closest_screen_point(state.scale_rect, mouse_pos, origin, state.cam_offset, state.cam_zoom, effective_pick)
+    else
+        -1
+    end
+    draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom; highlighted_idx = active_scale_idx)
     draw_sync_lines!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
     draw_export_preview!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
