@@ -609,8 +609,18 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     end
 
     scale_labels = ("X1", "X2", "Y1", "Y2")
+    input_w = 110.0f0
+    max_label_w = maximum(lbl -> CImGui.CalcTextSize(lbl).x, scale_labels)
+    base_x = CImGui.GetCursorPosX()
+    snap_x = base_x + input_w + max_label_w + 24.0f0
+
+    CImGui.Text("Scale")
+    CImGui.SameLine()
+    CImGui.SetCursorPosX(snap_x)
+    CImGui.Text("Snap")
+
     for i in 1:4
-        CImGui.PushItemWidth(110.0f0)
+        CImGui.PushItemWidth(input_w)
         if CImGui.InputText(scale_labels[i], pointer(rt.scale_bufs[i]), length(rt.scale_bufs[i]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
             parsed = tryparse(Float64, strip(_read_name_buf(rt.scale_bufs[i])))
             if !isnothing(parsed) && isfinite(parsed)
@@ -625,6 +635,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
         end
         CImGui.PopItemWidth()
         CImGui.SameLine()
+        CImGui.SetCursorPosX(snap_x)
         stick_ref = Ref(state.scale_stick[i])
         if CImGui.Checkbox("##stick_$i", stick_ref)
             state.scale_stick[i] = stick_ref[]
