@@ -874,9 +874,10 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     if CImGui.Checkbox("Preview", preview_ref)
         rt.preview_export = preview_ref[]
     end
-    CImGui.SameLine(0.0f0, 16.0f0)
 
     if state.sync_export
+        sync_row_spacing = 32.0f0
+        CImGui.SameLine(0.0f0, sync_row_spacing)
         lo, hi = overlap_x_bounds(state.all_curves)
         CImGui.PushItemWidth(100.0f0)
         if CImGui.InputText("xmin", pointer(rt.sync_bufs[1]), length(rt.sync_bufs[1]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
@@ -888,7 +889,7 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
             _sync_export_ui!(state, rt)
         end
         CImGui.PopItemWidth()
-        CImGui.SameLine()
+        CImGui.SameLine(0.0f0, sync_row_spacing)
         CImGui.PushItemWidth(100.0f0)
         if CImGui.InputText("xmax", pointer(rt.sync_bufs[2]), length(rt.sync_bufs[2]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
             parsed = tryparse(Float64, strip(_read_name_buf(rt.sync_bufs[2])))
@@ -899,15 +900,13 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
             _sync_export_ui!(state, rt)
         end
         CImGui.PopItemWidth()
-        CImGui.SameLine()
     end
 
+    CImGui.Spacing()
     btn_w = 110.0f0
-    if !state.sync_export
-        box_w = CImGui.GetContentRegionAvail().x
-        if box_w > btn_w
-            CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - btn_w) * 0.5f0)
-        end
+    box_w = CImGui.GetContentRegionAvail().x
+    if box_w > btn_w
+        CImGui.SetCursorPosX(CImGui.GetCursorPosX() + (box_w - btn_w) * 0.5f0)
     end
     if CImGui.Button("Export", CImGui.ImVec2(btn_w, 0.0f0))
         try
@@ -965,7 +964,7 @@ end
 function main(;
         num_colors = 32,
         sidebar_width = 260.0f0,
-        bottombar_height = 124.0f0,
+        bottombar_height = 148.0f0,
         PICK_THRESHOLD = 12.0,
         number_of_fine_points = 1000,
         window_size = (1150, 780),
