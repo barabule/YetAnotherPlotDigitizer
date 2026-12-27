@@ -26,6 +26,7 @@ mutable struct GuiRuntime
     sync_bufs::Vector{Vector{UInt8}}
     color_buf::Vector{Cfloat}
     width_ref::Ref{Cfloat}
+    preview_export::Bool
 end
 
 function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
@@ -62,6 +63,7 @@ function GuiRuntime(state::AppState; num_eval_points::Int = 1000)
         sync_bufs,
         Cfloat[c.r, c.g, c.b],
         Ref{Cfloat}(cd.width),
+        false,
     )
 end
 
@@ -410,6 +412,36 @@ function draw_sync_lines!(draw_list, state::AppState, rt::GuiRuntime, origin::CI
     return nothing
 end
 
+function draw_export_preview!(draw_list, state::AppState, rt::GuiRuntime, origin::CImGui.ImVec2,
+                              cam_offset::SVector{2, Float64}, cam_zoom::Float64)
+    rt.preview_export || return nothing
+    n = max(2, state.num_export)
+    cross_r = 4.0f0
+    thickness = 1.5f0
+
+    xs_img = nothing
+    if state.sync_export
+        lo, hi = overlap_x_bounds(state.all_curves)
+        (lo < hi && state.sync_x_img[1] <= state.sync_x_img[2]) || return nothing
+        xs_img = LinRange(state.sync_x_img[1], state.sync_x_img[2], n)
+    end
+
+    for cd in state.all_curves
+        pts = isnothing(xs_img) ?
+            sample_curve(cd; samples = n, arclen = !state.export_horizontal) :
+            sample_curve_at_x(cd, xs_img)
+        col = col_u32(cd.color, 1.0f0)
+        for pt in pts
+            sp = image_to_screen(pt, origin, cam_offset, cam_zoom)
+            CImGui.AddLine(draw_list, CImGui.ImVec2(sp.x - cross_r, sp.y - cross_r),
+                           CImGui.ImVec2(sp.x + cross_r, sp.y + cross_r), col, thickness)
+            CImGui.AddLine(draw_list, CImGui.ImVec2(sp.x - cross_r, sp.y + cross_r),
+                           CImGui.ImVec2(sp.x + cross_r, sp.y - cross_r), col, thickness)
+        end
+    end
+    return nothing
+end
+
 function find_closest_screen_point(pts, mouse_pos::CImGui.ImVec2, origin::CImGui.ImVec2,
                                    cam_offset::SVector{2, Float64}, cam_zoom::Float64, thresh_px::Float64)
     best_idx = -1
@@ -578,6 +610,7 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     draw_curve!(draw_list, state.all_curves[state.edited_curve_id], rt, origin, state.cam_offset, state.cam_zoom; is_active = true)
     draw_scale_markers!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
     draw_sync_lines!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
+    draw_export_preview!(draw_list, state, rt, origin, state.cam_offset, state.cam_zoom)
 
     help_text = "Keys: 'a' add | 'd' delete | 's' sharp | 'b' invert | Ctrl+V paste  |  Scroll: zoom | RMB: pan | Ctrl+LMB: reset | Drop image"
     txt_sz = CImGui.CalcTextSize(help_text)
@@ -792,6 +825,8 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     formats = (:csv, :tab, :space, :semicolon)
     format_names = ("CSV (,)", "Tab (\\t)", "Space ( )", "Semicolon (;)")
 
+    ctrl_spacing = 24.0f0
+
     CImGui.PushItemWidth(90.0f0)
     if CImGui.InputInt("Points", rt.export_num_ref, 0, 0)
         state.num_export = max(2, Int(rt.export_num_ref[]))
@@ -799,7 +834,7 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     end
     CImGui.PopItemWidth()
 
-    CImGui.SameLine()
+    CImGui.SameLine(0.0f0, ctrl_spacing)
     cur_fmt_idx = something(findfirst(==(state.export_format), formats), 1)
     CImGui.PushItemWidth(120.0f0)
     if CImGui.BeginCombo("##export_fmt", format_names[cur_fmt_idx])
@@ -814,7 +849,7 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     end
     CImGui.PopItemWidth()
 
-    CImGui.SameLine()
+    CImGui.SameLine(0.0f0, ctrl_spacing)
     sync_ref = Ref(state.sync_export)
     if CImGui.Checkbox("Sync X", sync_ref)
         state.sync_export = sync_ref[]
@@ -827,15 +862,21 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
     end
 
     if !state.sync_export
-        CImGui.SameLine()
+        CImGui.SameLine(0.0f0, ctrl_spacing)
         horiz_ref = Ref(state.export_horizontal)
         if CImGui.Checkbox("Sample in X", horiz_ref)
             state.export_horizontal = horiz_ref[]
         end
     end
 
+    CImGui.Spacing()
+    preview_ref = Ref(rt.preview_export)
+    if CImGui.Checkbox("Preview", preview_ref)
+        rt.preview_export = preview_ref[]
+    end
+    CImGui.SameLine(0.0f0, 16.0f0)
+
     if state.sync_export
-        CImGui.Spacing()
         lo, hi = overlap_x_bounds(state.all_curves)
         CImGui.PushItemWidth(100.0f0)
         if CImGui.InputText("xmin", pointer(rt.sync_bufs[1]), length(rt.sync_bufs[1]), CImGui.ImGuiInputTextFlags_EnterReturnsTrue)
@@ -859,8 +900,6 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
         end
         CImGui.PopItemWidth()
         CImGui.SameLine()
-    else
-        CImGui.Spacing()
     end
 
     btn_w = 110.0f0
