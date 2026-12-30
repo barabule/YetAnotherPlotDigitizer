@@ -815,6 +815,7 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     end
 
     CImGui.Spacing()
+    CImGui.Dummy(CImGui.ImVec2(0.0f0, 10.0f0))
     CImGui.Text("Current Curve")
     CImGui.Separator()
 
@@ -829,6 +830,8 @@ function render_sidebar!(state::AppState, rt::GuiRuntime)
     end
     CImGui.PopItemWidth()
 
+    CImGui.Spacing()
+    CImGui.Text("Palette")
     for (row_idx, pal) in enumerate((state.palette_normal, state.palette_inverted))
         CImGui.PushStyleVar(CImGui.ImGuiStyleVar_ItemSpacing, CImGui.ImVec2(3.0f0, 3.0f0))
         for (col_idx, c) in enumerate(pal)
