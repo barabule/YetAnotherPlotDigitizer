@@ -520,7 +520,7 @@ function render_canvas!(state::AppState, rt::GuiRuntime, avail_size::CImGui.ImVe
     canvas_max = CImGui.ImVec2(origin.x + canvas_w, origin.y + canvas_h)
     CImGui.PushClipRect(draw_list, origin, canvas_max, true)
 
-    bg_col = col_u32(RGB(0.12, 0.12, 0.14), 1.0f0)
+    bg_col = col_u32(effective_bg_color(state), 1.0f0)
     CImGui.AddRectFilled(draw_list, origin, canvas_max, bg_col)
 
     if !isnothing(rt.tex_ref)
