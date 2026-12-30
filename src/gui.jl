@@ -920,7 +920,13 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
         end
     end
 
-    if !state.sync_export
+    if state.sync_export
+        CImGui.SameLine(0.0f0, ctrl_spacing)
+        single_ref = Ref(state.sync_single_file)
+        if CImGui.Checkbox("Single File", single_ref)
+            state.sync_single_file = single_ref[]
+        end
+    else
         CImGui.SameLine(0.0f0, ctrl_spacing)
         horiz_ref = Ref(state.export_horizontal)
         if CImGui.Checkbox("Sample in X", horiz_ref)
@@ -975,20 +981,38 @@ function render_bottombar!(state::AppState, rt::GuiRuntime)
                 if lo >= hi
                     error("Curves have no overlapping X interval")
                 end
-                flt = state.export_format == :csv ? "csv" : "txt"
-                chosen = NativeFileDialog.save_file(default_dir; filterlist = flt)
-                if isempty(chosen)
-                    state.status_text = "Export cancelled"
+                if state.sync_single_file
+                    flt = state.export_format == :csv ? "csv" : "txt"
+                    chosen = NativeFileDialog.save_file(default_dir; filterlist = flt)
+                    if isempty(chosen)
+                        state.status_text = "Export cancelled"
+                    else
+                        state.export_folder = dirname(chosen)
+                        export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
+                                      N = state.num_export,
+                                      format = state.export_format,
+                                      export_folder = state.export_folder,
+                                      sample_horizontal = false,
+                                      sync_x = (state.sync_x_img[1], state.sync_x_img[2]),
+                                      sync_filename = chosen,
+                                      sync_single_file = true)
+                        state.status_text = "Exported $(basename(chosen))"
+                    end
                 else
-                    state.export_folder = dirname(chosen)
-                    export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
-                                  N = state.num_export,
-                                  format = state.export_format,
-                                  export_folder = state.export_folder,
-                                  sample_horizontal = false,
-                                  sync_x = (state.sync_x_img[1], state.sync_x_img[2]),
-                                  sync_filename = chosen)
-                    state.status_text = "Exported $(basename(chosen))"
+                    chosen = NativeFileDialog.pick_folder(default_dir)
+                    if isempty(chosen)
+                        state.status_text = "Export cancelled"
+                    else
+                        state.export_folder = chosen
+                        export_curves(state.all_curves, state.scale_rect, state.plot_range, state.scale_type;
+                                      N = state.num_export,
+                                      format = state.export_format,
+                                      export_folder = chosen,
+                                      sample_horizontal = false,
+                                      sync_x = (state.sync_x_img[1], state.sync_x_img[2]),
+                                      sync_single_file = false)
+                        state.status_text = "Exported $(length(state.all_curves)) curve(s) to $chosen"
+                    end
                 end
             else
                 chosen = NativeFileDialog.pick_folder(default_dir)

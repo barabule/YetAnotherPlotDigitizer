@@ -132,6 +132,24 @@ end
         YAPD.export_curves([cd1, cd2], scale_rect, [0.0, 100.0, 0.0, 10.0], [:linear, :linear];
                            N = 5, format = :csv, sync_x = (lo + 0.5, hi - 0.5), sync_filename = custom_fn)
         @test isfile(custom_fn * ".csv")
+
+        # Synced X export to multiple files (sync_single_file = false)
+        multi_dir = joinpath(dir, "multi_sync")
+        mkpath(multi_dir)
+        YAPD.export_curves([cd1, cd2], scale_rect, [0.0, 100.0, 0.0, 10.0], [:linear, :linear];
+                           N = 7, format = :csv, export_folder = multi_dir,
+                           sync_x = (lo + 0.5, hi - 0.5), sync_single_file = false)
+        fn1 = joinpath(multi_dir, "Curve 1.csv")
+        fn2 = joinpath(multi_dir, "Curve  2.csv")
+        @test isfile(fn1)
+        @test isfile(fn2)
+        lines1 = readlines(fn1)
+        lines2 = readlines(fn2)
+        @test length(lines1) == 7
+        @test length(lines2) == 7
+        xs1 = [parse(Float64, split(l, ',')[1]) for l in lines1]
+        xs2 = [parse(Float64, split(l, ',')[1]) for l in lines2]
+        @test xs1 ≈ xs2
     end
 
     # Round-trip img_x <-> out_x (linear and log)

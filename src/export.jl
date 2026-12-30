@@ -13,7 +13,8 @@ function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
                     export_folder::Union{Nothing, String} = nothing,
                     sample_horizontal = false,
                     sync_x::Union{Nothing, Tuple{Float64, Float64}} = nothing,
-                    sync_filename::Union{Nothing, String} = nothing)
+                    sync_filename::Union{Nothing, String} = nothing,
+                    sync_single_file::Bool = true)
 
     if format == :csv
         ext, delim = ".csv", ','
@@ -32,33 +33,44 @@ function export_curves(ALL_CURVES, scale_rect, plot_range, scale_type;
 
     if !isnothing(sync_x)
         xs_img = collect(LinRange(sync_x[1], sync_x[2], N))
-        ncurves = length(ALL_CURVES)
-        mat = zeros(eltype(source[1]), N, 1 + ncurves)
-        header = Vector{String}(undef, 1 + ncurves)
-        header[1] = "X"
+        if sync_single_file
+            ncurves = length(ALL_CURVES)
+            mat = zeros(eltype(source[1]), N, 1 + ncurves)
+            header = Vector{String}(undef, 1 + ncurves)
+            header[1] = "X"
 
-        for (k, CD) in enumerate(ALL_CURVES)
+            for (k, CD) in enumerate(ALL_CURVES)
+                data = sample_curve_at_x(CD, xs_img)
+                tdata = transform_pts(data, source, plot_range, scale_type)
+                if k == 1
+                    mat[:, 1] .= tdata[:, 1]
+                end
+                mat[:, 1 + k] .= tdata[:, 2]
+                header[1 + k] = normalize_header_name(CD.name, format)
+            end
+
+            fn = if !isnothing(sync_filename)
+                isempty(splitext(sync_filename)[2]) ? sync_filename * ext : sync_filename
+            elseif isnothing(export_folder)
+                "exported_curves" * ext
+            else
+                joinpath(export_folder, "exported_curves" * ext)
+            end
+            open(fn, "w") do io
+                writedlm(io, permutedims(header), delim)
+                writedlm(io, mat, delim)
+            end
+            @info "Exported" fn
+            return nothing
+        end
+
+        for CD in ALL_CURVES
+            fn = isnothing(export_folder) ? CD.name * ext : joinpath(export_folder, CD.name * ext)
             data = sample_curve_at_x(CD, xs_img)
             tdata = transform_pts(data, source, plot_range, scale_type)
-            if k == 1
-                mat[:, 1] .= tdata[:, 1]
-            end
-            mat[:, 1 + k] .= tdata[:, 2]
-            header[1 + k] = normalize_header_name(CD.name, format)
+            writedlm(fn, tdata, delim)
+            @info "Exported" fn
         end
-
-        fn = if !isnothing(sync_filename)
-            isempty(splitext(sync_filename)[2]) ? sync_filename * ext : sync_filename
-        elseif isnothing(export_folder)
-            "exported_curves" * ext
-        else
-            joinpath(export_folder, "exported_curves" * ext)
-        end
-        open(fn, "w") do io
-            writedlm(io, permutedims(header), delim)
-            writedlm(io, mat, delim)
-        end
-        @info "Exported" fn
         return nothing
     end
 
@@ -210,6 +222,7 @@ mutable struct AppState
     export_format::Symbol
     export_horizontal::Bool
     sync_export::Bool
+    sync_single_file::Bool
     sync_x_img::Vector{Float64}
     export_folder::Union{Nothing, String}
     status_text::String
@@ -313,6 +326,7 @@ function AppState(ref_img; num_colors::Int = 32, palette_cols::Int = 10, num_exp
         :csv,
         false,
         false,
+        true,
         Float64[lo, hi],
         nothing,
         "Status",
